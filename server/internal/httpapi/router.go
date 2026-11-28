@@ -26,6 +26,9 @@ func (h *handler) registerDomainRoutes(mux *http.ServeMux) {
 	if h.reading != nil {
 		h.registerReadingRoutes(mux)
 	}
+	if h.chunks != nil {
+		h.registerChunkRoutes(mux)
+	}
 	if h.graphs != nil && h.graphRetry != nil {
 		h.registerGraphRoutes(mux)
 	}

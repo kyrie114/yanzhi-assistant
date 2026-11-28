@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"yanzhi/server/internal/account"
+	"yanzhi/server/internal/chunks"
 	"yanzhi/server/internal/graph"
 	"yanzhi/server/internal/httpapi"
 	"yanzhi/server/internal/identity"
@@ -126,13 +127,16 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	graphMem := graph.NewMemoryStore()
 	qaStore := qa.NewMemoryStore(qa.WithAliveCheck(qa.MemoryAliveChecker(kbStore)))
 	qaSvc := qa.NewService(appCtx, qaStore, kbStore, gw, ret, graphMem)
-	readingSvc := reading.NewService(reading.NewMemoryStore(kbStore), gw)
+	readingMem := reading.NewMemoryStore(kbStore)
+	readingSvc := reading.NewService(readingMem, gw)
+	chunkSvc := chunks.NewService(chunks.NewMemoryStore(kbStore, graphMem, readingMem), gw)
 
 	logger := applog.New(os.Stdout)
 	handler := httpapi.NewHandler(svc,
 		httpapi.WithKnowledge(kbStore),
 		httpapi.WithQA(qaSvc),
 		httpapi.WithReading(readingSvc),
+		httpapi.WithChunks(chunkSvc),
 		httpapi.WithLogger(logger),
 		httpapi.WithEmailRestriction(cfg.restrictEmail),
 	)
@@ -275,6 +279,7 @@ func serveDatabase() error {
 	qaStore := qa.NewPGStore(pool)
 	qaSvc := qa.NewService(ctx, qaStore, library, gw, ret, graphSvc)
 	readingSvc := reading.NewService(reading.NewPGStore(pool), gw)
+	chunkSvc := chunks.NewService(chunks.NewPGStore(pool), gw)
 
 	listener, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
@@ -288,6 +293,7 @@ func serveDatabase() error {
 			models,
 			httpapi.WithQA(qaSvc),
 			httpapi.WithReading(readingSvc),
+			httpapi.WithChunks(chunkSvc),
 			httpapi.WithGraph(graphSvc),
 			httpapi.WithSuggestions(httpapi.NewLiveSuggestions(suggestMemory(models, aiClient, pool, logger, cfg.DocTimeout), library)),
 			httpapi.WithLogger(logger),

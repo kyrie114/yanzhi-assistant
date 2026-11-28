@@ -49,6 +49,7 @@ type handler struct {
 	kb            KnowledgeBackend
 	qa            QABackend
 	reading       ReadingBackend
+	chunks        ChunkBackend
 	graphs        GraphBrowse
 	graphRetry    GraphRetry
 	docRetry      DocumentRetry
