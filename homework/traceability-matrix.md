@@ -38,7 +38,7 @@
 | 18 | FR-15 | US-16 | AC-16-01, AC-16-02 | 应该 | 接口 | server/qa_test.go | 待开发 |
 | 19 | FR-16 | US-17 | AC-17-01, AC-17-02, AC-17-03 | 应该 | 接口 | server/wiki_test.go | 待开发 |
 | 20 | FR-17 | US-18 | AC-18-01, AC-18-02, AC-18-03 | 应该 | 接口 | server/faq_test.go | 待开发 |
-| 21 | FR-18 | US-19 | AC-19-01, AC-19-02, AC-19-03 | 应该 | 接口 | server/chunk_test.go | 待开发 |
+| 21 | FR-18 | US-19 | AC-19-01, AC-19-02, AC-19-03 | 应该 | 接口 | `server/internal/chunks/{chunks_test.go,pg_store_test.go}`、`server/internal/httpapi/{chunk_test.go,nfr_idor_matrix_test.go}`、`frontend/tests/chunks.test.ts` | 已完成（Go 单测与 PG 集成、检索重索引、图谱暂停重抽、HTTP/IDOR 与 live Compose 闭环实测全绿） |
 | 22 | FR-19 | US-20 | AC-20-01, AC-20-02, AC-20-03, AC-20-04 | 应该 | 单元 | server/citation_test.go | 待开发 |
 | 23 | FR-20 | US-21 | AC-21-01, AC-21-02, AC-21-03, AC-21-04 | 应该 | 接口 | server/note_test.go | 待开发 |
 | 24 | FR-21 | US-22 | AC-22-01, AC-22-02, AC-22-03, AC-22-04 | 应该 | 接口、docreader 单元 | server/import_test.go、docreader/parser | 待开发 |
@@ -59,7 +59,7 @@
 | NFR-02 | AC-06-07 | `server/cmd/perfseed`（5,000 切块）、`perf/k6/nfr02_qa_latency.js` 及流式探测 | 部分通过（5,000 切块检索 P50=161.23ms / P95=260.42ms ≤ 2000ms 已达标；首字 P50=528.8ms，因免费对话模型偶发 60s 排队致首字 P95=61.64s，`k6` 50 轮整轮结束 P95=6.85s、失败率 1.92%，待稳定付费接口复验首字 P95） |
 | NFR-03 | AC-03-01 | `perf/bench_ingest_10pdfs.py`（10 篇 20 页文本 PDF；CI 已跑 `--dry-run`） | 已完成（本机 Compose + `BAAI/bge-m3` 实测 10 篇全部「已完成」，最大耗时 0.547s ≤ 60s） |
 | NFR-04 | AC-02-04, AC-02-05, AC-02-06, AC-02-08 | `server/internal/httpapi/nfr_idor_matrix_test.go`（50MB 精确边界）、`knowledge_test.go`、`pdfcheck_test.go`、`frontend/tests/validate.test.ts` | 已完成（本地/CI 全绿） |
-| NFR-05 | AC-04-03, AC-05-05, AC-08-01, AC-08-02, AC-08-05, AC-10-04, AC-19-02, AC-30-06 | `server/internal/httpapi/nfr_idor_matrix_test.go`、`graph_test.go`、`suggest_mount_test.go`、`browse_pg_test.go`、`reading_test.go` | 第一切片与按页对照阅读（AC-30-06）已完成（AC-19-02 随其余第二切片功能开放） |
+| NFR-05 | AC-04-03, AC-05-05, AC-08-01, AC-08-02, AC-08-05, AC-10-04, AC-19-02, AC-30-06 | `server/internal/httpapi/nfr_idor_matrix_test.go`、`graph_test.go`、`suggest_mount_test.go`、`browse_pg_test.go`、`reading_test.go`、`chunk_test.go` | 已完成（第一切片与 FR-18/FR-29 全部列出条目均已通过 IDOR/越权矩阵实测） |
 | NFR-06 | AC-01-01, AC-01-06, AC-01-07, AC-08-03, AC-08-04, AC-09-02 | `cryptobox/aes_test.go`、`identity/service_pg_test.go`（同秒改密 `sv`）、`password_session_test.go`、`nfr_idor_matrix_test.go`（路径隔离）、`nginx.conf` | 已完成（本地/CI 全绿） |
 | NFR-07 | AC-06-05, AC-24-01, AC-24-03 | `platform/applog/logger_test.go`、`httpapi/nfr_security_log_test.go`（6 类哨兵零泄漏）、`request_logs` 与 `model_call_logs` 全路径落库 | 已完成（本地/CI 全绿） |
 | NFR-08 | AC-03-05, AC-03-06, AC-03-08, AC-07-06 | `jobs/jobs_pg_test.go`、`ingest/fault_test.go`、`graph/attempt_test.go`、`POST /api/v1/documents/{id}/retries` | 已完成（本地单测 + CI PG 故障注入全绿） |
