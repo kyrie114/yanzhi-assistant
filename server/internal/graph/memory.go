@@ -162,3 +162,28 @@ func (m *MemoryStore) Supplement(ctx context.Context, scope SupplementScope, chu
 	}
 	return out, nil
 }
+
+// SuspendChunkRelations 将以指定切块作为证据的关系立即置为挂起状态（AC-19-03）。
+func (m *MemoryStore) SuspendChunkRelations(owner, chunkID string) int {
+	if m == nil || owner == "" || chunkID == "" {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	suspended := 0
+	for relID, rel := range m.relations {
+		if rel.OwnerID != owner || rel.Suspended {
+			continue
+		}
+		for _, ev := range rel.Evidence {
+			if ev.ChunkID == chunkID {
+				rel.Suspended = true
+				m.relations[relID] = rel
+				suspended++
+				break
+			}
+		}
+	}
+	return suspended
+}

@@ -143,6 +143,7 @@ type MemoryStore struct {
 	chunks       map[string]chunkRecord
 	docChunks    map[string][]string
 	docParents   map[string][]string
+	revisions    map[string][]chunkRevisionRecord
 }
 
 func NewMemoryStore(users UserStorageCoordinator, blobs BlobStore, clk clock.Clock) *MemoryStore {
@@ -169,6 +170,7 @@ func NewMemoryStore(users UserStorageCoordinator, blobs BlobStore, clk clock.Clo
 		chunks:          make(map[string]chunkRecord),
 		docChunks:       make(map[string][]string),
 		docParents:      make(map[string][]string),
+		revisions:       make(map[string][]chunkRevisionRecord),
 	}
 }
 

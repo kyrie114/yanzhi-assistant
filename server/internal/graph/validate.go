@@ -20,10 +20,11 @@ var relationEnds = map[string][2]string{
 }
 
 type ChunkView struct {
-	Alias string
-	Text  string
-	ID    string
-	Page  int
+	Alias   string
+	Text    string
+	ID      string
+	Page    int
+	Version int
 }
 
 type RawEntity struct {
@@ -47,14 +48,15 @@ type AcceptedEntity struct {
 }
 
 type AcceptedRelation struct {
-	Type     string
-	Source   string
-	Target   string
-	Alias    string
-	Sentence string
-	ChunkID  string
-	Page     int
-	Cites    bool
+	Type         string
+	Source       string
+	Target       string
+	Alias        string
+	Sentence     string
+	ChunkID      string
+	Page         int
+	ChunkVersion int
+	Cites        bool
 }
 
 func NormalizeKey(name string) string {
@@ -137,9 +139,13 @@ func ValidateExtraction(chunks []ChunkView, ents []RawEntity, rels []RawRelation
 		if !citesTitle && r.Target != "PAPER" && !strings.Contains(ch.Text, strings.TrimSpace(r.Target)) {
 			continue
 		}
+		ver := ch.Version
+		if ver <= 0 {
+			ver = 1
+		}
 		out = append(out, AcceptedRelation{
 			Type: r.Type, Source: r.Source, Target: r.Target, Alias: r.Alias,
-			Sentence: r.Sentence, ChunkID: ch.ID, Page: ch.Page, Cites: citesTitle,
+			Sentence: r.Sentence, ChunkID: ch.ID, Page: ch.Page, ChunkVersion: ver, Cites: citesTitle,
 		})
 	}
 	return accepted, out

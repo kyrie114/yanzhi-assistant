@@ -98,3 +98,14 @@ func (m *MemoryStore) SaveTranslation(_ context.Context, owner, docID string, pa
 	m.mu.Unlock()
 	return nil
 }
+
+// InvalidatePage 在切块修订后清除内存中的指定物理页译文缓存（AC-30-04）。
+func (m *MemoryStore) InvalidatePage(owner, docID string, page int) {
+	if m == nil {
+		return
+	}
+	key := memoryPageKey{owner: owner, docID: docID, page: page}
+	m.mu.Lock()
+	delete(m.translations, key)
+	m.mu.Unlock()
+}

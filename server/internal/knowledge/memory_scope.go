@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"sort"
 
 	"github.com/google/uuid"
 
 	"yanzhi/server/internal/apperr"
+	"yanzhi/server/internal/platform/clock"
 	"yanzhi/server/internal/textutil"
 )
 
@@ -23,13 +25,23 @@ type chunkRecord struct {
 	ID                  string
 	DocumentID          string
 	ParentID            string
+	Kind                string
 	PageStart           int
 	ParagraphIndex      int
 	Text                string
+	VersionNo           int
 	Embedding           []float32
 	EmbeddingGeneration int64
 	Terms               map[string]int
 	TermCount           int
+}
+
+type chunkRevisionRecord struct {
+	ID        string
+	ChunkID   string
+	VersionNo int
+	Text      string
+	CreatedAt string
 }
 
 // MemoryParentChunk 描述注入内存知识库的父块数据。
@@ -43,10 +55,30 @@ type MemoryParentChunk struct {
 type MemoryChunkInput struct {
 	ID             string
 	ParentID       string
+	Kind           string
 	PageStart      int
 	ParagraphIndex int
 	Text           string
+	VersionNo      int
 	Embedding      []float32
+}
+
+// MemoryChunkItem 描述内存知识库返回的分页切块摘要（不含向量）。
+type MemoryChunkItem struct {
+	ID             string
+	Text           string
+	PageStart      int
+	Kind           string
+	VersionNo      int
+	ParagraphIndex int
+}
+
+// MemoryChunkRevision 描述内存知识库保存的切块历史修订版本。
+type MemoryChunkRevision struct {
+	ID        string
+	VersionNo int
+	Text      string
+	CreatedAt string
 }
 
 // MemoryChunkSnapshot 是供内存检索引擎只读消费的切块快照，已拼接所属文档当前标题与父块文本。
@@ -67,6 +99,7 @@ type MemoryChunkSnapshot struct {
 func (m *MemoryStore) deleteDocChunksLocked(docID string) {
 	for _, cid := range m.docChunks[docID] {
 		delete(m.chunks, cid)
+		delete(m.revisions, cid)
 	}
 	delete(m.docChunks, docID)
 	for _, pid := range m.docParents[docID] {
@@ -117,14 +150,24 @@ func (m *MemoryStore) SeedChunks(owner, docID string, generation int64, parents 
 		if para == 0 {
 			para = i + 1
 		}
+		kind := c.Kind
+		if kind == "" {
+			kind = "text"
+		}
+		ver := c.VersionNo
+		if ver <= 0 {
+			ver = 1
+		}
 		vec := slices.Clone(c.Embedding)
 		m.chunks[cid] = chunkRecord{
 			ID:                  cid,
 			DocumentID:          docID,
 			ParentID:            c.ParentID,
+			Kind:                kind,
 			PageStart:           c.PageStart,
 			ParagraphIndex:      para,
 			Text:                c.Text,
+			VersionNo:           ver,
 			Embedding:           vec,
 			EmbeddingGeneration: generation,
 			Terms:               tf,
@@ -367,4 +410,163 @@ func (m *MemoryStore) ScopedChunkSnapshots(owner string, docIDs []string) []Memo
 		}
 	}
 	return out
+}
+
+func toMemoryChunkItem(ch chunkRecord) MemoryChunkItem {
+	kind := ch.Kind
+	if kind == "" {
+		kind = "text"
+	}
+	ver := ch.VersionNo
+	if ver <= 0 {
+		ver = 1
+	}
+	return MemoryChunkItem{
+		ID:             ch.ID,
+		Text:           ch.Text,
+		PageStart:      ch.PageStart,
+		Kind:           kind,
+		VersionNo:      ver,
+		ParagraphIndex: ch.ParagraphIndex,
+	}
+}
+
+// ListChunks 按段落序号分页返回内存文档下的切块摘要（不含向量）。
+func (m *MemoryStore) ListChunks(owner, docID string, page, size int) ([]MemoryChunkItem, int, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	doc, ok := m.docs[docID]
+	if !ok || doc.OwnerID != owner {
+		return nil, 0, apperr.ErrNotFound
+	}
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
+	all := make([]chunkRecord, 0, len(m.docChunks[docID]))
+	for _, cid := range m.docChunks[docID] {
+		if ch, exists := m.chunks[cid]; exists {
+			all = append(all, ch)
+		}
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].ParagraphIndex != all[j].ParagraphIndex {
+			return all[i].ParagraphIndex < all[j].ParagraphIndex
+		}
+		return all[i].ID < all[j].ID
+	})
+	total := len(all)
+	offset := (page - 1) * size
+	if offset >= total {
+		return []MemoryChunkItem{}, total, nil
+	}
+	end := offset + size
+	if end > total {
+		end = total
+	}
+	out := make([]MemoryChunkItem, 0, end-offset)
+	for _, ch := range all[offset:end] {
+		out = append(out, toMemoryChunkItem(ch))
+	}
+	return out, total, nil
+}
+
+// ChunkForRevision 校验文档归属与就绪状态后返回指定切块的当前快照。
+func (m *MemoryStore) ChunkForRevision(owner, docID, chunkID string) (MemoryChunkItem, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	doc, ok := m.docs[docID]
+	if !ok || doc.OwnerID != owner {
+		return MemoryChunkItem{}, apperr.ErrNotFound
+	}
+	ch, ok := m.chunks[chunkID]
+	if !ok || ch.DocumentID != docID {
+		return MemoryChunkItem{}, apperr.ErrNotFound
+	}
+	if doc.Status != "ready" {
+		return MemoryChunkItem{}, apperr.ErrNotReady
+	}
+	return toMemoryChunkItem(ch), nil
+}
+
+// ReviseChunk 保留旧版本快照并更新内存切块正文、版本号、词频与向量，保持物理页码不变。
+func (m *MemoryStore) ReviseChunk(owner, docID, chunkID, newText string, embedding []float32, generation int64) (MemoryChunkItem, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	doc, ok := m.docs[docID]
+	if !ok || doc.OwnerID != owner {
+		return MemoryChunkItem{}, false, apperr.ErrNotFound
+	}
+	ch, ok := m.chunks[chunkID]
+	if !ok || ch.DocumentID != docID {
+		return MemoryChunkItem{}, false, apperr.ErrNotFound
+	}
+	if doc.Status != "ready" {
+		return MemoryChunkItem{}, false, apperr.ErrNotReady
+	}
+	if ch.Text == newText {
+		return toMemoryChunkItem(ch), false, nil
+	}
+	oldVersion := ch.VersionNo
+	if oldVersion <= 0 {
+		oldVersion = 1
+	}
+	rev := chunkRevisionRecord{
+		ID:        uuid.NewString(),
+		ChunkID:   ch.ID,
+		VersionNo: oldVersion,
+		Text:      ch.Text,
+		CreatedAt: clock.Format(m.clock.Now().UTC()),
+	}
+	m.revisions[ch.ID] = append(m.revisions[ch.ID], rev)
+
+	termsList := textutil.Terms(newText)
+	tf := make(map[string]int, len(termsList))
+	for _, term := range termsList {
+		tf[term]++
+	}
+	ch.Text = newText
+	ch.VersionNo = oldVersion + 1
+	ch.Terms = tf
+	ch.TermCount = len(termsList)
+	if len(embedding) > 0 {
+		ch.Embedding = slices.Clone(embedding)
+	}
+	if generation > 0 {
+		ch.EmbeddingGeneration = generation
+	}
+	m.chunks[ch.ID] = ch
+	return toMemoryChunkItem(ch), true, nil
+}
+
+// ListChunkRevisions 返回内存切块按版本号倒序排列的修订历史。
+func (m *MemoryStore) ListChunkRevisions(owner, docID, chunkID string) ([]MemoryChunkRevision, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	doc, ok := m.docs[docID]
+	if !ok || doc.OwnerID != owner {
+		return nil, apperr.ErrNotFound
+	}
+	ch, ok := m.chunks[chunkID]
+	if !ok || ch.DocumentID != docID {
+		return nil, apperr.ErrNotFound
+	}
+	raw := m.revisions[chunkID]
+	out := make([]MemoryChunkRevision, len(raw))
+	for i := range raw {
+		src := raw[len(raw)-1-i]
+		out[i] = MemoryChunkRevision{
+			ID:        src.ID,
+			VersionNo: src.VersionNo,
+			Text:      src.Text,
+			CreatedAt: src.CreatedAt,
+		}
+	}
+	return out, nil
 }

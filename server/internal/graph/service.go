@@ -55,7 +55,7 @@ func (s Service) Extract(ctx context.Context, job jobs.Job) error {
 		return s.fail(ctx, job.TargetID, apperr.ErrModelMissing.Message)
 	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id::text, text, page_start FROM chunks
+		SELECT id::text, text, page_start, version_no FROM chunks
 		WHERE document_id = $1 ORDER BY paragraph_index`, db.MustUUID(job.TargetID))
 	if err != nil {
 		return s.fail(ctx, job.TargetID, "抽取结果无法解析")
@@ -63,7 +63,7 @@ func (s Service) Extract(ctx context.Context, job jobs.Job) error {
 	var chunks []ChunkView
 	for rows.Next() {
 		var c ChunkView
-		if err := rows.Scan(&c.ID, &c.Text, &c.Page); err != nil {
+		if err := rows.Scan(&c.ID, &c.Text, &c.Page, &c.Version); err != nil {
 			rows.Close()
 			return err
 		}
@@ -223,10 +223,14 @@ func (s Service) apply(ctx context.Context, job jobs.Job, ents []AcceptedEntity,
 		if err != nil {
 			return err
 		}
+		chunkVer := rel.ChunkVersion
+		if chunkVer <= 0 {
+			chunkVer = 1
+		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO kg_evidence (id, relation_id, document_id, chunk_id, chunk_version, page_start, sentence, created_at)
-			VALUES ($1, $2, $3, $4, 1, $5, $6, now())`,
-			db.MustUUID(db.NewID()), db.MustUUID(relID), db.MustUUID(job.TargetID), db.MustUUID(rel.ChunkID), rel.Page, rel.Sentence); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7, now())`,
+			db.MustUUID(db.NewID()), db.MustUUID(relID), db.MustUUID(job.TargetID), db.MustUUID(rel.ChunkID), chunkVer, rel.Page, rel.Sentence); err != nil {
 			return err
 		}
 	}
