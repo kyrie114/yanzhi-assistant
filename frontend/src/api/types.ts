@@ -80,6 +80,22 @@ export interface ChunkDetail {
   parentText: string;
 }
 
+export interface ChunkItem {
+  id: string;
+  text: string;
+  pageStart: number;
+  kind: string;
+  versionNo: number;
+  paragraphIndex: number;
+}
+
+export interface ChunkRevision {
+  id: string;
+  versionNo: number;
+  text: string;
+  createdAt: string;
+}
+
 export interface GraphScope {
   kbId?: string;
   tagIds?: string[];
@@ -676,6 +692,46 @@ export function parseReadingPage(raw: unknown): ReadingPage {
     translation: optNullableString(obj, 'translation'),
     cached: optBoolean(obj, 'cached', false),
   };
+}
+
+export function parseChunkItem(raw: unknown): ChunkItem {
+  const obj = expectRecord(raw, 'ChunkItem');
+  return {
+    id: reqString(obj, 'id'),
+    text: optString(obj, 'text', ''),
+    pageStart: Math.max(1, optNumber(obj, 'page_start', 1)),
+    kind: optString(obj, 'kind', 'text'),
+    versionNo: Math.max(1, optNumber(obj, 'version_no', 1)),
+    paragraphIndex: Math.max(1, optNumber(obj, 'paragraph_index', 1)),
+  };
+}
+
+export function parseChunkPage(raw: unknown): PageResult<ChunkItem> {
+  const obj = expectRecord(raw, 'ChunkPage');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  const items = rawItems.map(parseChunkItem);
+  return {
+    items,
+    page: Math.max(1, optNumber(obj, 'page', 1)),
+    pageSize: Math.max(1, optNumber(obj, 'page_size', 20)),
+    total: Math.max(0, optNumber(obj, 'total', items.length)),
+  };
+}
+
+export function parseChunkRevision(raw: unknown): ChunkRevision {
+  const obj = expectRecord(raw, 'ChunkRevision');
+  return {
+    id: reqString(obj, 'id'),
+    versionNo: Math.max(1, optNumber(obj, 'version_no', 1)),
+    text: optString(obj, 'text', ''),
+    createdAt: optString(obj, 'created_at', ''),
+  };
+}
+
+export function parseChunkRevisionList(raw: unknown): ChunkRevision[] {
+  const obj = expectRecord(raw, 'ChunkRevisionList');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  return rawItems.map(parseChunkRevision);
 }
 
 export function serializeScope(scope: QAScope): UnknownRecord {

@@ -8,6 +8,9 @@ import {
 } from './http';
 import {
   parseChunkDetail,
+  parseChunkItem,
+  parseChunkPage,
+  parseChunkRevisionList,
   parseDoc,
   parseDocPage,
   parseGraphEdgeDetail,
@@ -31,6 +34,8 @@ import {
   parseUnresolvedReferences,
   serializeScope,
   type ChunkDetail,
+  type ChunkItem,
+  type ChunkRevision,
   type Doc,
   type GraphEdgeDetail,
   type GraphExtraction,
@@ -259,6 +264,37 @@ export function getChunkDetail(docId: string, chunkId: string): Promise<ChunkDet
   return request(
     `/api/v1/documents/${encodeURIComponent(docId)}/chunks/${encodeURIComponent(chunkId)}`,
     parseChunkDetail,
+  );
+}
+
+export function listDocumentChunks(
+  docId: string,
+  page = 1,
+  pageSize = 10,
+): Promise<PageResult<ChunkItem>> {
+  const qs = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  }).toString();
+  return request(`/api/v1/documents/${encodeURIComponent(docId)}/chunks?${qs}`, parseChunkPage);
+}
+
+export function patchDocumentChunk(
+  docId: string,
+  chunkId: string,
+  text: string,
+): Promise<ChunkItem> {
+  return request(
+    `/api/v1/documents/${encodeURIComponent(docId)}/chunks/${encodeURIComponent(chunkId)}`,
+    parseChunkItem,
+    { method: 'PATCH', body: { text } },
+  );
+}
+
+export function listChunkRevisions(docId: string, chunkId: string): Promise<ChunkRevision[]> {
+  return request(
+    `/api/v1/documents/${encodeURIComponent(docId)}/chunks/${encodeURIComponent(chunkId)}/revisions`,
+    parseChunkRevisionList,
   );
 }
 

@@ -1,17 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import {
   deleteDocument,
   downloadDocumentFile,
   getDocument,
+  listChunkRevisions,
+  listDocumentChunks,
   listTags,
   patchDocument,
+  patchDocumentChunk,
   putDocumentTags,
   retryDocumentIngest,
 } from '../api/endpoints';
 import { ApiError } from '../api/http';
-import type { Doc, Tag } from '../api/types';
+import type { ChunkItem, ChunkRevision, Doc, Tag } from '../api/types';
 import IngestStatus from '../components/IngestStatus.vue';
 import { formatBeijingTime, formatBytes } from '../lib/time';
 import { parseOptionalInt } from '../lib/validate';
@@ -51,6 +54,25 @@ const actionError = ref('');
 const confirmDelete = ref(false);
 const deleting = ref(false);
 
+const chunkItems = ref<ChunkItem[]>([]);
+const chunkPage = ref(1);
+const chunkTotal = ref(0);
+const chunkPageSize = 10;
+const chunksLoading = ref(false);
+const chunkError = ref('');
+const chunkMsg = ref('');
+
+const editingChunkId = ref<string | null>(null);
+const editingChunkText = ref('');
+const savingChunk = ref(false);
+
+const expandedRevisionId = ref<string | null>(null);
+const revisionLoadingId = ref<string | null>(null);
+const revisionCache = reactive<Record<string, ChunkRevision[]>>({});
+const revisionErrors = reactive<Record<string, string>>({});
+
+const chunkTotalPages = computed(() => Math.max(1, Math.ceil(chunkTotal.value / chunkPageSize)));
+
 const canRetryIngest = computed(() => {
   return doc.value !== null && doc.value.status === '失败' && (doc.value.manualRetryCount ?? 0) < 3;
 });
@@ -75,6 +97,9 @@ onMounted(async () => {
     doc.value = d;
     tags.value = tagList;
     syncForm(d);
+    if (d.status === '已完成') {
+      void loadChunks(1);
+    }
   } catch (err) {
     loadError.value = err instanceof ApiError ? err.message : '加载资料详情失败';
   } finally {
@@ -208,6 +233,84 @@ async function onRetryIngest(): Promise<void> {
     }
   } finally {
     retrying.value = false;
+  }
+}
+
+async function loadChunks(page: number): Promise<void> {
+  chunksLoading.value = true;
+  chunkError.value = '';
+  try {
+    const res = await listDocumentChunks(docId.value, page, chunkPageSize);
+    chunkItems.value = res.items;
+    chunkPage.value = res.page;
+    chunkTotal.value = res.total;
+  } catch (err) {
+    chunkError.value = err instanceof ApiError ? err.message : '加载切块列表失败';
+  } finally {
+    chunksLoading.value = false;
+  }
+}
+
+function startEditChunk(item: ChunkItem): void {
+  editingChunkId.value = item.id;
+  editingChunkText.value = item.text;
+  chunkError.value = '';
+  chunkMsg.value = '';
+}
+
+function cancelEditChunk(): void {
+  editingChunkId.value = null;
+  editingChunkText.value = '';
+}
+
+async function onSaveChunk(item: ChunkItem): Promise<void> {
+  const trimmed = editingChunkText.value.trim();
+  if (!trimmed || Array.from(trimmed).length > 10000) {
+    chunkError.value = '切块正文需要 1 到 10000 个字符';
+    return;
+  }
+  savingChunk.value = true;
+  chunkError.value = '';
+  chunkMsg.value = '';
+  try {
+    const updated = await patchDocumentChunk(docId.value, item.id, trimmed);
+    chunkItems.value = chunkItems.value.map((c) => (c.id === updated.id ? updated : c));
+    editingChunkId.value = null;
+    editingChunkText.value = '';
+    delete revisionCache[item.id];
+    if (expandedRevisionId.value === item.id) {
+      await fetchRevisions(item.id);
+    }
+    chunkMsg.value = `已保存 v${updated.versionNo}：检索索引已更新，相关图谱关系已暂停并将重新抽取，第 ${updated.pageStart} 页译文缓存已失效。`;
+  } catch (err) {
+    chunkError.value = err instanceof ApiError ? err.message : '保存切块修订失败';
+  } finally {
+    savingChunk.value = false;
+  }
+}
+
+async function fetchRevisions(chunkId: string): Promise<void> {
+  revisionLoadingId.value = chunkId;
+  delete revisionErrors[chunkId];
+  try {
+    revisionCache[chunkId] = await listChunkRevisions(docId.value, chunkId);
+  } catch (err) {
+    revisionErrors[chunkId] = err instanceof ApiError ? err.message : '加载修订历史失败';
+  } finally {
+    if (revisionLoadingId.value === chunkId) {
+      revisionLoadingId.value = null;
+    }
+  }
+}
+
+async function toggleRevisions(chunkId: string): Promise<void> {
+  if (expandedRevisionId.value === chunkId) {
+    expandedRevisionId.value = null;
+    return;
+  }
+  expandedRevisionId.value = chunkId;
+  if (!revisionCache[chunkId]) {
+    await fetchRevisions(chunkId);
   }
 }
 </script>
@@ -406,6 +509,120 @@ async function onRetryIngest(): Promise<void> {
           </template>
         </section>
       </div>
+
+      <section v-if="doc.status === '已完成'" id="chunks" class="card" style="margin-top: 16px">
+        <div class="page-head" style="margin-bottom: 12px">
+          <h2 class="card-title" style="margin: 0">切块管理与修订（共 {{ chunkTotal }} 段）</h2>
+          <div class="form-inline" style="gap: 8px">
+            <button
+              type="button"
+              class="btn btn-sm"
+              :disabled="chunksLoading || chunkPage <= 1"
+              @click="loadChunks(chunkPage - 1)"
+            >
+              上一页
+            </button>
+            <span class="muted">第 {{ chunkPage }} / {{ chunkTotalPages }} 页</span>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :disabled="chunksLoading || chunkPage >= chunkTotalPages"
+              @click="loadChunks(chunkPage + 1)"
+            >
+              下一页
+            </button>
+          </div>
+        </div>
+
+        <div v-if="chunkError" class="alert alert-error">{{ chunkError }}</div>
+        <div v-if="chunkMsg" class="alert alert-success">{{ chunkMsg }}</div>
+
+        <p v-if="chunksLoading && chunkItems.length === 0" class="muted">正在加载切块列表…</p>
+        <p v-else-if="chunkItems.length === 0" class="muted">当前资料暂无可管理切块。</p>
+
+        <div v-else class="chunk-list">
+          <article v-for="c in chunkItems" :key="c.id" class="chunk-card">
+            <div class="chunk-card-head">
+              <div class="form-inline" style="gap: 8px">
+                <span class="badge">段落 #{{ c.paragraphIndex }}</span>
+                <span class="badge">第 {{ c.pageStart }} 页</span>
+                <span class="badge">v{{ c.versionNo }}</span>
+                <span class="badge">{{ c.kind }}</span>
+              </div>
+              <div class="form-inline" style="gap: 6px">
+                <RouterLink
+                  class="btn btn-sm"
+                  :to="`/documents/${doc.id}/reading?page=${c.pageStart}`"
+                >
+                  对照阅读第 {{ c.pageStart }} 页
+                </RouterLink>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  @click="toggleRevisions(c.id)"
+                >
+                  {{ expandedRevisionId === c.id ? '收起历史' : '修订历史' }}
+                </button>
+                <button
+                  v-if="editingChunkId !== c.id"
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  @click="startEditChunk(c)"
+                >
+                  编辑
+                </button>
+              </div>
+            </div>
+
+            <div v-if="editingChunkId === c.id" style="margin-top: 8px">
+              <textarea
+                v-model="editingChunkText"
+                class="textarea"
+                rows="4"
+                :disabled="savingChunk"
+              />
+              <div class="form-inline" style="gap: 8px; margin-top: 8px">
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  :disabled="savingChunk"
+                  @click="onSaveChunk(c)"
+                >
+                  {{ savingChunk ? '保存中…' : '保存修订' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :disabled="savingChunk"
+                  @click="cancelEditChunk"
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+            <div v-else class="chunk-body">{{ c.text }}</div>
+
+            <div v-if="expandedRevisionId === c.id" class="chunk-revision-list">
+              <p v-if="revisionLoadingId === c.id" class="muted">正在加载修订历史…</p>
+              <div v-else-if="revisionErrors[c.id]" class="alert alert-error">{{ revisionErrors[c.id] }}</div>
+              <p v-else-if="!(revisionCache[c.id]?.length)" class="muted">
+                暂无历史修订版本
+              </p>
+              <div
+                v-for="rev in revisionCache[c.id] ?? []"
+                v-else
+                :key="rev.id"
+                class="chunk-revision-item"
+              >
+                <div class="muted" style="font-size: 12px; margin-bottom: 4px">
+                  v{{ rev.versionNo }} · {{ formatBeijingTime(rev.createdAt) }}
+                </div>
+                <div style="white-space: pre-wrap">{{ rev.text }}</div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
     </template>
   </div>
 </template>

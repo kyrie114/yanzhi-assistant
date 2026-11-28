@@ -273,6 +273,9 @@ onBeforeUnmount(() => {
         >
           下一页
         </button>
+        <RouterLink class="btn btn-sm" :to="`/documents/${docId}#chunks`">
+          修订切块
+        </RouterLink>
       </div>
     </div>
 
