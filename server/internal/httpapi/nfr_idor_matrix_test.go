@@ -14,6 +14,7 @@ import (
 	"yanzhi/server/internal/account"
 	"yanzhi/server/internal/apperr"
 	"yanzhi/server/internal/chunks"
+	"yanzhi/server/internal/citation"
 	"yanzhi/server/internal/graph"
 	"yanzhi/server/internal/knowledge"
 	"yanzhi/server/internal/platform/clock"
@@ -79,6 +80,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 	readingMem := reading.NewMemoryStore(kbStore)
 	readingSvc := reading.NewService(readingMem, gw)
 	chunkSvc := chunks.NewService(chunks.NewMemoryStore(kbStore, graphMem, readingMem), gw)
+	citationSvc := citation.NewService(citation.NewMemoryStore(kbStore))
 	docRetry := &nfrFakeDocRetry{}
 	sugFake := &nfrFakeSuggest{}
 
@@ -87,6 +89,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		WithQA(qaSvc),
 		WithReading(readingSvc),
 		WithChunks(chunkSvc),
+		WithCitations(citationSvc),
 		WithGraph(nfrFakeGraph{}),
 		WithGraphRetry(fakeRetry{}),
 		WithDocumentRetry(docRetry),
@@ -186,6 +189,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		{"list_chunks", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/chunks", nil},
 		{"patch_chunk", http.MethodPatch, "/api/v1/documents/" + upA.Doc.ID + "/chunks/" + chunkA, map[string]any{"text": "hack"}},
 		{"list_chunk_revisions", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/chunks/" + chunkA + "/revisions", nil},
+		{"export_citations", http.MethodPost, "/api/v1/citations/exports", map[string]any{"document_ids": []string{upA.Doc.ID}, "style": "bibtex"}},
 		{"get_reading_page", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/pages/1", nil},
 		{"translate_reading_page", http.MethodPost, "/api/v1/documents/" + upA.Doc.ID + "/pages/1/translation", nil},
 		{"patch_tag", http.MethodPatch, "/api/v1/tags/" + tagA.ID, map[string]any{"name": "hack"}},

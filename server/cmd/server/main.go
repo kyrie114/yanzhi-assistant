@@ -23,6 +23,7 @@ import (
 
 	"yanzhi/server/internal/account"
 	"yanzhi/server/internal/chunks"
+	"yanzhi/server/internal/citation"
 	"yanzhi/server/internal/graph"
 	"yanzhi/server/internal/httpapi"
 	"yanzhi/server/internal/identity"
@@ -130,6 +131,7 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	readingMem := reading.NewMemoryStore(kbStore)
 	readingSvc := reading.NewService(readingMem, gw)
 	chunkSvc := chunks.NewService(chunks.NewMemoryStore(kbStore, graphMem, readingMem), gw)
+	citationSvc := citation.NewService(citation.NewMemoryStore(kbStore))
 
 	logger := applog.New(os.Stdout)
 	handler := httpapi.NewHandler(svc,
@@ -137,6 +139,7 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 		httpapi.WithQA(qaSvc),
 		httpapi.WithReading(readingSvc),
 		httpapi.WithChunks(chunkSvc),
+		httpapi.WithCitations(citationSvc),
 		httpapi.WithLogger(logger),
 		httpapi.WithEmailRestriction(cfg.restrictEmail),
 	)
@@ -280,6 +283,7 @@ func serveDatabase() error {
 	qaSvc := qa.NewService(ctx, qaStore, library, gw, ret, graphSvc)
 	readingSvc := reading.NewService(reading.NewPGStore(pool), gw)
 	chunkSvc := chunks.NewService(chunks.NewPGStore(pool), gw)
+	citationSvc := citation.NewService(citation.NewPGStore(pool))
 
 	listener, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
@@ -294,6 +298,7 @@ func serveDatabase() error {
 			httpapi.WithQA(qaSvc),
 			httpapi.WithReading(readingSvc),
 			httpapi.WithChunks(chunkSvc),
+			httpapi.WithCitations(citationSvc),
 			httpapi.WithGraph(graphSvc),
 			httpapi.WithSuggestions(httpapi.NewLiveSuggestions(suggestMemory(models, aiClient, pool, logger, cfg.DocTimeout), library)),
 			httpapi.WithLogger(logger),
