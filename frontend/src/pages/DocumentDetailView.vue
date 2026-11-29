@@ -4,6 +4,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router';
 import {
   deleteDocument,
   downloadDocumentFile,
+  exportCitations,
   getDocument,
   listChunkRevisions,
   listDocumentChunks,
@@ -14,8 +15,17 @@ import {
   retryDocumentIngest,
 } from '../api/endpoints';
 import { ApiError } from '../api/http';
-import type { ChunkItem, ChunkRevision, Doc, Tag } from '../api/types';
+import type {
+  ChunkItem,
+  ChunkRevision,
+  CitationExportResult,
+  CitationStyle,
+  Doc,
+  GBTVersion,
+  Tag,
+} from '../api/types';
 import IngestStatus from '../components/IngestStatus.vue';
+import { downloadTextFile, formatMissingCitation } from '../lib/citation';
 import { formatBeijingTime, formatBytes } from '../lib/time';
 import { parseOptionalInt } from '../lib/validate';
 
@@ -36,12 +46,24 @@ const volume = ref('');
 const issue = ref('');
 const pages = ref('');
 const doi = ref('');
+const entryType = ref('journal');
+const publisher = ref('');
+const institution = ref('');
+const city = ref('');
+const arxivId = ref('');
 
 const selectedTagIds = ref<string[]>([]);
 
 const savingMeta = ref(false);
 const metaMsg = ref('');
 const metaError = ref('');
+
+const citeStyle = ref<CitationStyle>('bibtex');
+const citeGbtVersion = ref<GBTVersion>('2025');
+const citeExporting = ref(false);
+const citeError = ref('');
+const citeResult = ref<CitationExportResult | null>(null);
+const citeCopied = ref(false);
 
 const savingTags = ref(false);
 const tagMsg = ref('');
@@ -86,6 +108,11 @@ function syncForm(d: Doc): void {
   issue.value = d.issue ?? '';
   pages.value = d.pages ?? '';
   doi.value = d.doi ?? '';
+  entryType.value = d.extraMeta.entry_type || 'journal';
+  publisher.value = d.extraMeta.publisher ?? '';
+  institution.value = d.extraMeta.institution ?? '';
+  city.value = d.extraMeta.city ?? '';
+  arxivId.value = d.extraMeta.arxiv_id ?? '';
   selectedTagIds.value = d.tags.map((t) => t.id);
 }
 
@@ -135,6 +162,12 @@ async function onSaveMetadata(): Promise<void> {
     .filter(Boolean);
 
   savingMeta.value = true;
+  const nextExtra: Record<string, string> = {};
+  if (entryType.value) nextExtra.entry_type = entryType.value;
+  if (publisher.value.trim()) nextExtra.publisher = publisher.value.trim();
+  if (institution.value.trim()) nextExtra.institution = institution.value.trim();
+  if (city.value.trim()) nextExtra.city = city.value.trim();
+  if (arxivId.value.trim()) nextExtra.arxiv_id = arxivId.value.trim();
   try {
     const updated = await patchDocument(docId.value, {
       title: cleanTitle,
@@ -145,6 +178,7 @@ async function onSaveMetadata(): Promise<void> {
       issue: nullableText(issue.value),
       pages: nullableText(pages.value),
       doi: nullableText(doi.value),
+      extraMeta: nextExtra,
     });
     doc.value = updated;
     syncForm(updated);
@@ -313,6 +347,45 @@ async function toggleRevisions(chunkId: string): Promise<void> {
     await fetchRevisions(chunkId);
   }
 }
+
+async function onExportCitation(): Promise<void> {
+  if (!doc.value) {
+    return;
+  }
+  citeExporting.value = true;
+  citeError.value = '';
+  citeCopied.value = false;
+  try {
+    citeResult.value = await exportCitations({
+      documentIds: [doc.value.id],
+      style: citeStyle.value,
+      gbtVersion: citeGbtVersion.value,
+    });
+  } catch (err) {
+    citeError.value = err instanceof ApiError ? err.message : '导出引用失败';
+  } finally {
+    citeExporting.value = false;
+  }
+}
+
+async function onCopyCitation(): Promise<void> {
+  if (!citeResult.value?.content) {
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(citeResult.value.content);
+    citeCopied.value = true;
+  } catch {
+    citeError.value = '浏览器剪贴板写入失败，请手动复制';
+  }
+}
+
+function onDownloadCitation(): void {
+  if (!citeResult.value?.content) {
+    return;
+  }
+  downloadTextFile(citeResult.value.content, citeResult.value.fileName);
+}
 </script>
 
 <template>
@@ -473,41 +546,124 @@ async function toggleRevisions(chunkId: string): Promise<void> {
               <input id="edit-doi" v-model="doi" class="input" :disabled="savingMeta" />
             </div>
 
+            <div class="form-inline">
+              <div class="form-row" style="flex: 1">
+                <label for="edit-entry-type">文献类型</label>
+                <select id="edit-entry-type" v-model="entryType" class="select" :disabled="savingMeta">
+                  <option value="journal">期刊论文 (journal)</option>
+                  <option value="conference">会议论文 (conference)</option>
+                  <option value="thesis">学位论文 (thesis)</option>
+                  <option value="book">专著 (book)</option>
+                  <option value="preprint">预印本 (preprint)</option>
+                </select>
+              </div>
+              <div class="form-row" style="flex: 1">
+                <label for="edit-city">出版地 / 城市</label>
+                <input id="edit-city" v-model="city" class="input" :disabled="savingMeta" />
+              </div>
+            </div>
+
+            <div class="form-inline">
+              <div class="form-row" style="flex: 1">
+                <label for="edit-publisher">出版社 (专著/会议)</label>
+                <input id="edit-publisher" v-model="publisher" class="input" :disabled="savingMeta" />
+              </div>
+              <div class="form-row" style="flex: 1">
+                <label for="edit-institution">授予单位 (学位论文)</label>
+                <input id="edit-institution" v-model="institution" class="input" :disabled="savingMeta" />
+              </div>
+              <div class="form-row" style="flex: 1">
+                <label for="edit-arxiv">arXiv 编号 (预印本)</label>
+                <input id="edit-arxiv" v-model="arxivId" class="input" placeholder="例如 2601.01234" :disabled="savingMeta" />
+              </div>
+            </div>
+
             <button type="submit" class="btn btn-primary" :disabled="savingMeta">
               {{ savingMeta ? '保存中…' : '保存书目' }}
             </button>
           </form>
         </section>
 
-        <section class="card">
-          <h2 class="card-title">资料标签</h2>
-          <div v-if="tagError" class="alert alert-error">{{ tagError }}</div>
-          <div v-if="tagMsg" class="alert alert-success">{{ tagMsg }}</div>
+        <div style="display: flex; flex-direction: column; gap: 16px">
+          <section class="card">
+            <h2 class="card-title">资料标签</h2>
+            <div v-if="tagError" class="alert alert-error">{{ tagError }}</div>
+            <div v-if="tagMsg" class="alert alert-success">{{ tagMsg }}</div>
 
-          <div v-if="tags.length === 0" class="muted">
-            暂无可用标签，请先在 <RouterLink :to="`/kbs/${doc.kbId}`">知识库页面</RouterLink> 创建标签。
-          </div>
-          <template v-else>
-            <div class="tag-chip-list" style="margin-bottom: 14px">
-              <label
-                v-for="t in tags"
-                :key="t.id"
-                class="checkbox-chip"
-                :class="{ active: selectedTagIds.includes(t.id) }"
-              >
-                <input
-                  type="checkbox"
-                  :checked="selectedTagIds.includes(t.id)"
-                  @change="toggleTag(t.id)"
-                />
-                <span>{{ t.name }}</span>
-              </label>
+            <div v-if="tags.length === 0" class="muted">
+              暂无可用标签，请先在 <RouterLink :to="`/kbs/${doc.kbId}`">知识库页面</RouterLink> 创建标签。
             </div>
-            <button type="button" class="btn btn-primary" :disabled="savingTags" @click="onSaveTags">
-              {{ savingTags ? '保存中…' : '保存标签' }}
-            </button>
-          </template>
-        </section>
+            <template v-else>
+              <div class="tag-chip-list" style="margin-bottom: 14px">
+                <label
+                  v-for="t in tags"
+                  :key="t.id"
+                  class="checkbox-chip"
+                  :class="{ active: selectedTagIds.includes(t.id) }"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="selectedTagIds.includes(t.id)"
+                    @change="toggleTag(t.id)"
+                  />
+                  <span>{{ t.name }}</span>
+                </label>
+              </div>
+              <button type="button" class="btn btn-primary" :disabled="savingTags" @click="onSaveTags">
+                {{ savingTags ? '保存中…' : '保存标签' }}
+              </button>
+            </template>
+          </section>
+
+          <section class="card">
+            <h2 class="card-title">引用导出</h2>
+            <div class="form-inline" style="gap: 8px; margin-bottom: 10px">
+              <select v-model="citeStyle" class="select" aria-label="引用格式">
+                <option value="bibtex">BibTeX (.bib)</option>
+                <option value="gbt7714">GB/T 7714 (.txt)</option>
+              </select>
+              <select
+                v-if="citeStyle === 'gbt7714'"
+                v-model="citeGbtVersion"
+                class="select"
+                aria-label="GB/T 7714 版本"
+              >
+                <option value="2025">2025 版（默认）</option>
+                <option value="2015">2015 版</option>
+              </select>
+              <button
+                type="button"
+                class="btn btn-primary"
+                :disabled="citeExporting"
+                @click="onExportCitation"
+              >
+                {{ citeExporting ? '生成中…' : '导出引用' }}
+              </button>
+            </div>
+
+            <div v-if="citeError" class="alert alert-error">{{ citeError }}</div>
+            <template v-if="citeResult">
+              <div
+                v-for="miss in citeResult.missing"
+                :key="miss.documentId"
+                class="alert alert-warn"
+              >
+                {{ formatMissingCitation(miss) }}
+              </div>
+              <template v-if="citeResult.content">
+                <pre class="citation-detail" style="margin-bottom: 10px">{{ citeResult.content }}</pre>
+                <div class="form-inline" style="gap: 8px">
+                  <button type="button" class="btn btn-sm" @click="onCopyCitation">
+                    {{ citeCopied ? '已复制' : '复制条目' }}
+                  </button>
+                  <button type="button" class="btn btn-sm" @click="onDownloadCitation">
+                    下载 {{ citeResult.fileName }}
+                  </button>
+                </div>
+              </template>
+            </template>
+          </section>
+        </div>
       </div>
 
       <section v-if="doc.status === '已完成'" id="chunks" class="card" style="margin-top: 16px">

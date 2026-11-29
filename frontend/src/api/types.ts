@@ -4,6 +4,8 @@ export type UserRole = '注册用户' | '系统管理员';
 export type GraphStatus = '待抽取' | '抽取中' | '已完成' | '失败';
 export type AnswerKind = 'kb' | 'smalltalk' | 'refused';
 export type ModelKind = 'chat' | 'embedding' | 'rerank' | 'vision';
+export type CitationStyle = 'bibtex' | 'gbt7714';
+export type GBTVersion = '2025' | '2015';
 type ProbeStatus = 'ok' | 'unauthorized' | 'unreachable';
 
 export interface LoginResult {
@@ -60,6 +62,7 @@ export interface Doc {
   issue: string | null;
   pages: string | null;
   doi: string | null;
+  extraMeta: Record<string, string>;
   pageCount: number | null;
   hasPhysicalPages: boolean | null;
   manualRetryCount: number | null;
@@ -94,6 +97,18 @@ export interface ChunkRevision {
   versionNo: number;
   text: string;
   createdAt: string;
+}
+
+export interface CitationMissing {
+  documentId: string;
+  title: string;
+  fields: string[];
+}
+
+export interface CitationExportResult {
+  missing: CitationMissing[];
+  fileName: string;
+  content: string;
 }
 
 export interface GraphScope {
@@ -292,6 +307,20 @@ function optStringArray(obj: UnknownRecord, key: string): string[] {
   return v.filter((item): item is string => typeof item === 'string');
 }
 
+function optStringRecord(obj: UnknownRecord, key: string): Record<string, string> {
+  const v = obj[key];
+  if (!isRecord(v)) {
+    return {};
+  }
+  const out: Record<string, string> = {};
+  for (const [k, raw] of Object.entries(v)) {
+    if (typeof raw === 'string') {
+      out[k] = raw;
+    }
+  }
+  return out;
+}
+
 function optNumberArray(obj: UnknownRecord, key: string): number[] {
   const v = obj[key];
   if (!Array.isArray(v)) {
@@ -434,6 +463,7 @@ export function parseDoc(raw: unknown): Doc {
     issue: optNullableString(obj, 'issue'),
     pages: optNullableString(obj, 'pages'),
     doi: optNullableString(obj, 'doi'),
+    extraMeta: optStringRecord(obj, 'extra_meta'),
     pageCount: optNullableNumber(obj, 'page_count'),
     hasPhysicalPages: optNullableBoolean(obj, 'has_physical_pages'),
     manualRetryCount: optNullableNumber(obj, 'manual_retry_count'),
@@ -732,6 +762,24 @@ export function parseChunkRevisionList(raw: unknown): ChunkRevision[] {
   const obj = expectRecord(raw, 'ChunkRevisionList');
   const rawItems = Array.isArray(obj.items) ? obj.items : [];
   return rawItems.map(parseChunkRevision);
+}
+
+export function parseCitationExportResult(raw: unknown): CitationExportResult {
+  const obj = expectRecord(raw, 'CitationExportResult');
+  const rawMissing = Array.isArray(obj.missing) ? obj.missing : [];
+  const missing: CitationMissing[] = rawMissing.map((item) => {
+    const rec = expectRecord(item, 'CitationMissing');
+    return {
+      documentId: optString(rec, 'document_id', ''),
+      title: optString(rec, 'title', ''),
+      fields: optStringArray(rec, 'fields'),
+    };
+  });
+  return {
+    missing,
+    fileName: optString(obj, 'file_name', 'citations.bib'),
+    content: optString(obj, 'content', ''),
+  };
 }
 
 export function serializeScope(scope: QAScope): UnknownRecord {

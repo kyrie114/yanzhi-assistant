@@ -11,6 +11,7 @@ import {
   parseChunkItem,
   parseChunkPage,
   parseChunkRevisionList,
+  parseCitationExportResult,
   parseDoc,
   parseDocPage,
   parseGraphEdgeDetail,
@@ -36,7 +37,10 @@ import {
   type ChunkDetail,
   type ChunkItem,
   type ChunkRevision,
+  type CitationExportResult,
+  type CitationStyle,
   type Doc,
+  type GBTVersion,
   type GraphEdgeDetail,
   type GraphExtraction,
   type GraphNodeDetail,
@@ -206,11 +210,43 @@ export function patchDocument(
     issue: string | null;
     pages: string | null;
     doi: string | null;
+    extraMeta?: Record<string, string>;
   },
 ): Promise<Doc> {
+  const body: Record<string, unknown> = {
+    title: input.title,
+    authors: input.authors,
+    year: input.year,
+    venue: input.venue,
+    volume: input.volume,
+    issue: input.issue,
+    pages: input.pages,
+    doi: input.doi,
+  };
+  if (input.extraMeta !== undefined) {
+    body.extra_meta = input.extraMeta;
+  }
   return request(`/api/v1/documents/${encodeURIComponent(docId)}`, parseDoc, {
     method: 'PATCH',
-    body: input,
+    body,
+  });
+}
+
+export function exportCitations(input: {
+  documentIds: string[];
+  style: CitationStyle;
+  gbtVersion?: GBTVersion;
+}): Promise<CitationExportResult> {
+  const body: Record<string, unknown> = {
+    document_ids: input.documentIds,
+    style: input.style,
+  };
+  if (input.style === 'gbt7714') {
+    body.gbt_version = input.gbtVersion ?? '2025';
+  }
+  return request('/api/v1/citations/exports', parseCitationExportResult, {
+    method: 'POST',
+    body,
   });
 }
 

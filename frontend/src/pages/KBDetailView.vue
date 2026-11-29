@@ -1,11 +1,25 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import { getKB, listDocuments, listTags, uploadDocument } from '../api/endpoints';
+import {
+  exportCitations,
+  getKB,
+  listDocuments,
+  listTags,
+  uploadDocument,
+} from '../api/endpoints';
 import { ApiError } from '../api/http';
-import type { Doc, KB, Tag } from '../api/types';
+import type {
+  CitationExportResult,
+  CitationStyle,
+  Doc,
+  GBTVersion,
+  KB,
+  Tag,
+} from '../api/types';
 import IngestStatus from '../components/IngestStatus.vue';
 import TagManager from '../components/TagManager.vue';
+import { downloadTextFile, formatMissingCitation } from '../lib/citation';
 import { needsPolling } from '../lib/status';
 import { formatBeijingTime } from '../lib/time';
 import { parseOptionalInt, validatePDFFile } from '../lib/validate';
@@ -50,6 +64,18 @@ let pollInFlight = false;
 let alive = true;
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
+
+const selectedDocIds = ref<string[]>([]);
+const exportStyle = ref<CitationStyle>('bibtex');
+const exportGbtVersion = ref<GBTVersion>('2025');
+const exporting = ref(false);
+const exportError = ref('');
+const exportResult = ref<CitationExportResult | null>(null);
+const exportCopied = ref(false);
+
+const allVisibleSelected = computed(
+  () => docs.value.length > 0 && docs.value.every((d) => selectedDocIds.value.includes(d.id)),
+);
 
 function clearPoll(): void {
   if (pollTimer !== null) {
@@ -231,6 +257,67 @@ function changePage(nextPage: number): void {
   void fetchDocuments(false);
 }
 
+function toggleSelectDoc(docId: string): void {
+  if (selectedDocIds.value.includes(docId)) {
+    selectedDocIds.value = selectedDocIds.value.filter((id) => id !== docId);
+  } else {
+    selectedDocIds.value = [...selectedDocIds.value, docId];
+  }
+}
+
+function toggleSelectAll(): void {
+  const visibleIds = docs.value.map((d) => d.id);
+  if (allVisibleSelected.value) {
+    const visibleSet = new Set(visibleIds);
+    selectedDocIds.value = selectedDocIds.value.filter((id) => !visibleSet.has(id));
+  } else {
+    const next = new Set(selectedDocIds.value);
+    for (const id of visibleIds) {
+      next.add(id);
+    }
+    selectedDocIds.value = Array.from(next);
+  }
+}
+
+async function onBatchExport(): Promise<void> {
+  if (selectedDocIds.value.length === 0) {
+    return;
+  }
+  exporting.value = true;
+  exportError.value = '';
+  exportCopied.value = false;
+  try {
+    exportResult.value = await exportCitations({
+      documentIds: selectedDocIds.value,
+      style: exportStyle.value,
+      gbtVersion: exportGbtVersion.value,
+    });
+  } catch (err) {
+    exportError.value = err instanceof ApiError ? err.message : '批量导出引用失败';
+  } finally {
+    exporting.value = false;
+  }
+}
+
+async function onCopyBatchExport(): Promise<void> {
+  if (!exportResult.value?.content) {
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(exportResult.value.content);
+    exportCopied.value = true;
+  } catch {
+    exportError.value = '浏览器剪贴板写入失败，请手动复制';
+  }
+}
+
+function onDownloadBatchExport(): void {
+  if (!exportResult.value?.content) {
+    return;
+  }
+  downloadTextFile(exportResult.value.content, exportResult.value.fileName);
+}
+
 async function onTagsChanged(): Promise<void> {
   try {
     const latestTags = await listTags();
@@ -248,6 +335,9 @@ watch(kbId, () => {
   searchQuery.value = '';
   activeQuery.value = '';
   selectedTagIds.value = [];
+  selectedDocIds.value = [];
+  exportResult.value = null;
+  exportError.value = '';
   void loadInitial();
 });
 
@@ -397,22 +487,73 @@ onBeforeUnmount(() => {
         </button>
       </form>
 
-      <div v-if="tags.length > 0" class="tag-chip-list" style="margin-bottom: 12px">
-        <span class="muted" style="align-self: center">按标签筛选：</span>
-        <label
-          v-for="tag in tags"
-          :key="tag.id"
-          class="checkbox-chip"
-          :class="{ active: selectedTagIds.includes(tag.id) }"
+      <div class="form-inline" style="justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px">
+        <div v-if="tags.length > 0" class="tag-chip-list">
+          <span class="muted" style="align-self: center">按标签筛选：</span>
+          <label
+            v-for="tag in tags"
+            :key="tag.id"
+            class="checkbox-chip"
+            :class="{ active: selectedTagIds.includes(tag.id) }"
+          >
+            <input
+              type="checkbox"
+              :checked="selectedTagIds.includes(tag.id)"
+              style="display: none"
+              @change="toggleTagFilter(tag.id)"
+            />
+            <span>{{ tag.name }}</span>
+          </label>
+        </div>
+
+        <div class="form-inline" style="gap: 8px">
+          <select v-model="exportStyle" class="select" aria-label="批量导出格式">
+            <option value="bibtex">BibTeX (.bib)</option>
+            <option value="gbt7714">GB/T 7714 (.txt)</option>
+          </select>
+          <select
+            v-if="exportStyle === 'gbt7714'"
+            v-model="exportGbtVersion"
+            class="select"
+            aria-label="批量导出 GB/T 版本"
+          >
+            <option value="2025">2025 版</option>
+            <option value="2015">2015 版</option>
+          </select>
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            :disabled="exporting || selectedDocIds.length === 0"
+            @click="onBatchExport"
+          >
+            {{ exporting ? '导出中…' : `导出引用（已选 ${selectedDocIds.length}）` }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="exportError" class="alert alert-error">{{ exportError }}</div>
+      <div v-if="exportResult" style="margin-bottom: 12px">
+        <div
+          v-for="miss in exportResult.missing"
+          :key="miss.documentId"
+          class="alert alert-warn"
         >
-          <input
-            type="checkbox"
-            :checked="selectedTagIds.includes(tag.id)"
-            style="display: none"
-            @change="toggleTagFilter(tag.id)"
-          />
-          <span>{{ tag.name }}</span>
-        </label>
+          {{ formatMissingCitation(miss) }}
+        </div>
+        <div v-if="exportResult.content" class="card" style="padding: 12px">
+          <div class="form-inline" style="justify-content: space-between; margin-bottom: 8px">
+            <strong>导出结果（{{ exportResult.fileName }}）</strong>
+            <div class="form-inline" style="gap: 8px">
+              <button type="button" class="btn btn-sm" @click="onCopyBatchExport">
+                {{ exportCopied ? '已复制' : '复制' }}
+              </button>
+              <button type="button" class="btn btn-sm" @click="onDownloadBatchExport">
+                下载 {{ exportResult.fileName }}
+              </button>
+            </div>
+          </div>
+          <pre class="citation-detail" style="margin: 0; max-height: 220px; overflow-y: auto">{{ exportResult.content }}</pre>
+        </div>
       </div>
 
       <div v-if="loading" class="muted">正在加载资料…</div>
@@ -421,6 +562,14 @@ onBeforeUnmount(() => {
         <table>
           <thead>
             <tr>
+              <th style="width: 36px">
+                <input
+                  type="checkbox"
+                  aria-label="全选当前页资料"
+                  :checked="allVisibleSelected"
+                  @change="toggleSelectAll"
+                />
+              </th>
               <th>题名</th>
               <th>状态</th>
               <th>标签</th>
@@ -430,6 +579,14 @@ onBeforeUnmount(() => {
           </thead>
           <tbody>
             <tr v-for="doc in docs" :key="doc.id">
+              <td>
+                <input
+                  type="checkbox"
+                  :aria-label="`选择 ${doc.title}`"
+                  :checked="selectedDocIds.includes(doc.id)"
+                  @change="toggleSelectDoc(doc.id)"
+                />
+              </td>
               <td>
                 <RouterLink :to="`/documents/${doc.id}`" style="font-weight: 600">
                   {{ doc.title }}
