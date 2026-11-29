@@ -39,7 +39,7 @@
 | 19 | FR-16 | US-17 | AC-17-01, AC-17-02, AC-17-03 | 应该 | 接口 | server/wiki_test.go | 待开发 |
 | 20 | FR-17 | US-18 | AC-18-01, AC-18-02, AC-18-03 | 应该 | 接口 | server/faq_test.go | 待开发 |
 | 21 | FR-18 | US-19 | AC-19-01, AC-19-02, AC-19-03 | 应该 | 接口 | `server/internal/chunks/{chunks_test.go,pg_store_test.go}`、`server/internal/httpapi/{chunk_test.go,nfr_idor_matrix_test.go}`、`frontend/tests/chunks.test.ts` | 已完成（Go 单测与 PG 集成、检索重索引、图谱暂停重抽、HTTP/IDOR 与 live Compose 闭环实测全绿） |
-| 22 | FR-19 | US-20 | AC-20-01, AC-20-02, AC-20-03, AC-20-04 | 应该 | 单元 | server/citation_test.go | 待开发 |
+| 22 | FR-19 | US-20 | AC-20-01, AC-20-02, AC-20-03, AC-20-04 | 应该 | 单元、接口 | `server/internal/citation/{citation_test.go,pg_store_test.go}`、`server/internal/httpapi/{citation_test.go,nfr_idor_matrix_test.go}`、`frontend/tests/citation.test.ts` | 已完成（BibTeX 批量去重、GB/T 7714-2025 5 类核对与 2015 切换、缺字段提示及本地服务与 1366×768 E2E 联调通过；PGStore 用例待 `TEST_DATABASE_URL` 环境下执行） |
 | 23 | FR-20 | US-21 | AC-21-01, AC-21-02, AC-21-03, AC-21-04 | 应该 | 接口 | server/note_test.go | 待开发 |
 | 24 | FR-21 | US-22 | AC-22-01, AC-22-02, AC-22-03, AC-22-04 | 应该 | 接口、docreader 单元 | server/import_test.go、docreader/parser | 待开发 |
 | 25 | FR-22 | US-23 | AC-23-01, AC-23-02, AC-23-03, AC-23-04 | 应该 | 接口 | server/ingest_test.go | 待开发 |
