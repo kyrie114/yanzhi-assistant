@@ -59,8 +59,9 @@ type Doc struct {
 	Volume           *string  `json:"volume,omitempty"`
 	Issue            *string  `json:"issue,omitempty"`
 	Pages            *string  `json:"pages,omitempty"`
-	DOI              *string  `json:"doi,omitempty"`
-	PageCount        *int     `json:"page_count,omitempty"`
+	DOI              *string           `json:"doi,omitempty"`
+	ExtraMeta        map[string]string `json:"extra_meta,omitempty"`
+	PageCount        *int              `json:"page_count,omitempty"`
 	HasPhysicalPages *bool    `json:"has_physical_pages,omitempty"`
 	ManualRetryCount *int     `json:"manual_retry_count,omitempty"`
 	SizeBytes        *int64   `json:"size_bytes,omitempty"`
@@ -442,7 +443,7 @@ func (s Service) GetDoc(ctx context.Context, owner, id string) (Doc, error) {
 		       d.failure_reason, d.skipped_pages, d.relative_path, d.created_at,
 		       COALESCE((SELECT json_agg(json_build_object('id', t.id::text, 'name', t.name))
 		                 FROM document_tags dt JOIN tags t ON t.id = dt.tag_id WHERE dt.document_id = d.id), '[]'),
-		       d.venue, d.volume, d.issue, d.pages, d.doi, d.page_count, d.has_physical_pages,
+		       d.venue, d.volume, d.issue, d.pages, d.doi, d.extra_meta, d.page_count, d.has_physical_pages,
 		       d.manual_retry_count, d.size_bytes
 		FROM documents d WHERE d.id = $1 AND d.owner_id = $2`, db.MustUUID(id), db.MustUUID(owner))
 	return scanDoc(row, true)
@@ -503,6 +504,15 @@ func (s Service) PatchDoc(ctx context.Context, owner, id string, raw map[string]
 			if _, err := s.Pool.Exec(ctx, `UPDATE documents SET year = $2, updated_at = now() WHERE id = $1`, db.MustUUID(id), year); err != nil {
 				return Doc{}, err
 			}
+		}
+	}
+	if v, ok := raw["extra_meta"]; ok {
+		cleaned, err := CleanExtraMeta(v)
+		if err != nil {
+			return Doc{}, err
+		}
+		if _, err := s.Pool.Exec(ctx, `UPDATE documents SET extra_meta = $2, updated_at = now() WHERE id = $1`, db.MustUUID(id), mustJSON(cleaned)); err != nil {
+			return Doc{}, err
 		}
 	}
 	return s.GetDoc(ctx, owner, id)
@@ -876,14 +886,21 @@ func scanDoc(row scanner, detail bool) (Doc, error) {
 	var err error
 	if detail {
 		var venue, volume, issue, pages, doi *string
+		var extraJSON []byte
 		var pageCount *int
 		var physical bool
 		var retries int
 		var size int64
 		err = row.Scan(&doc.ID, &doc.KBID, &doc.Title, &status, &graph, &doc.Year, &authorsJSON,
 			&doc.FailureReason, &skipped, &doc.RelativePath, &createdAt, &tagsJSON,
-			&venue, &volume, &issue, &pages, &doi, &pageCount, &physical, &retries, &size)
+			&venue, &volume, &issue, &pages, &doi, &extraJSON, &pageCount, &physical, &retries, &size)
 		doc.Venue, doc.Volume, doc.Issue, doc.Pages, doc.DOI = venue, volume, issue, pages, doi
+		if len(extraJSON) > 0 {
+			var parsed map[string]string
+			if json.Unmarshal(extraJSON, &parsed) == nil && len(parsed) > 0 {
+				doc.ExtraMeta = parsed
+			}
+		}
 		doc.PageCount = pageCount
 		doc.HasPhysicalPages = &physical
 		doc.ManualRetryCount = &retries
@@ -921,6 +938,56 @@ func scanDoc(row scanner, detail bool) (Doc, error) {
 func mustJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+var allowedExtraMetaKeys = map[string]bool{
+	"entry_type":  true,
+	"publisher":   true,
+	"city":        true,
+	"institution": true,
+	"degree":      true,
+	"arxiv_id":    true,
+	"url":         true,
+	"edition":     true,
+}
+
+var allowedEntryTypes = map[string]bool{
+	"":           true,
+	"journal":    true,
+	"conference": true,
+	"thesis":     true,
+	"book":       true,
+	"preprint":   true,
+}
+
+// CleanExtraMeta 校验并清洗扩展书目字段，拒绝未知键与非法 entry_type。
+func CleanExtraMeta(raw json.RawMessage) (map[string]string, error) {
+	trimmedRaw := strings.TrimSpace(string(raw))
+	if trimmedRaw == "null" {
+		return map[string]string{}, nil
+	}
+	var m map[string]string
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return nil, apperr.WithDetails("VALIDATION_ERROR", "扩展书目信息格式不正确", map[string]any{"field": "extra_meta"})
+	}
+	out := make(map[string]string)
+	for k, v := range m {
+		key := strings.TrimSpace(k)
+		if !allowedExtraMetaKeys[key] {
+			return nil, apperr.WithDetails("VALIDATION_ERROR", "存在不支持的扩展书目字段", map[string]any{"field": "extra_meta"})
+		}
+		val := strings.TrimSpace(v)
+		if len([]rune(val)) > 500 {
+			return nil, apperr.WithDetails("VALIDATION_ERROR", "扩展书目字段不能超过 500 个字符", map[string]any{"field": "extra_meta"})
+		}
+		if key == "entry_type" && !allowedEntryTypes[val] {
+			return nil, apperr.WithDetails("VALIDATION_ERROR", "文献类型不正确", map[string]any{"field": "extra_meta"})
+		}
+		if val != "" {
+			out[key] = val
+		}
+	}
+	return out, nil
 }
 
 func cleanPath(p string) string {

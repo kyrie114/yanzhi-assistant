@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -91,6 +92,7 @@ type docRecord struct {
 	Issue            *string
 	Pages            *string
 	DOI              *string
+	ExtraMeta        map[string]string
 	PageCount        *int
 	HasPhysicalPages *bool
 	ManualRetryCount *int
@@ -250,6 +252,13 @@ func (m *MemoryStore) toDoc(r docRecord, detail bool) Doc {
 		doc.Issue = r.Issue
 		doc.Pages = r.Pages
 		doc.DOI = r.DOI
+		if len(r.ExtraMeta) > 0 {
+			cp := make(map[string]string, len(r.ExtraMeta))
+			for k, v := range r.ExtraMeta {
+				cp[k] = v
+			}
+			doc.ExtraMeta = cp
+		}
 		doc.PageCount = r.PageCount
 		doc.HasPhysicalPages = r.HasPhysicalPages
 		doc.ManualRetryCount = r.ManualRetryCount
@@ -701,6 +710,14 @@ func (m *MemoryStore) PatchDoc(ctx context.Context, owner, id string, raw map[st
 		}
 	}
 
+	if v, ok := raw["extra_meta"]; ok {
+		cleaned, err := CleanExtraMeta(v)
+		if err != nil {
+			return Doc{}, err
+		}
+		doc.ExtraMeta = cleaned
+	}
+
 	doc.UpdatedAt = m.clock.Now().UTC()
 	m.docs[id] = doc
 	return m.toDoc(doc, true), nil
@@ -988,6 +1005,63 @@ func (m *MemoryStore) ReadingPageChunks(owner, docID string, page int) ([]Memory
 	out := make([]MemoryReadingChunk, len(matched))
 	for i, it := range matched {
 		out[i] = MemoryReadingChunk{Text: it.text}
+	}
+	return out, nil
+}
+
+// CitationDocSnapshot 是供引用导出内存存储读取的资料书目快照。
+type CitationDocSnapshot struct {
+	ID        string
+	Title     string
+	Authors   []string
+	Year      *int
+	Venue     string
+	Volume    string
+	Issue     string
+	Pages     string
+	DOI       string
+	ExtraMeta map[string]string
+}
+
+// CitationDocs 校验每篇文档均存在且属于 owner 后，按请求顺序返回其结构化书目。
+func (m *MemoryStore) CitationDocs(owner string, docIDs []string) ([]CitationDocSnapshot, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	out := make([]CitationDocSnapshot, 0, len(docIDs))
+	for _, id := range docIDs {
+		doc, ok := m.docs[id]
+		if !ok || doc.OwnerID != owner {
+			return nil, apperr.ErrNotFound
+		}
+		snap := CitationDocSnapshot{
+			ID:      doc.ID,
+			Title:   doc.Title,
+			Authors: slices.Clone(doc.Authors),
+			Year:    doc.Year,
+		}
+		if doc.Venue != nil {
+			snap.Venue = *doc.Venue
+		}
+		if doc.Volume != nil {
+			snap.Volume = *doc.Volume
+		}
+		if doc.Issue != nil {
+			snap.Issue = *doc.Issue
+		}
+		if doc.Pages != nil {
+			snap.Pages = *doc.Pages
+		}
+		if doc.DOI != nil {
+			snap.DOI = *doc.DOI
+		}
+		if len(doc.ExtraMeta) > 0 {
+			snap.ExtraMeta = make(map[string]string, len(doc.ExtraMeta))
+			for k, v := range doc.ExtraMeta {
+				snap.ExtraMeta[k] = v
+			}
+		}
+		out = append(out, snap)
 	}
 	return out, nil
 }
