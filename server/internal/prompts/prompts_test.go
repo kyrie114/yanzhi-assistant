@@ -49,3 +49,18 @@ func TestNotePromptsRenderSafely(t *testing.T) {
 		t.Fatal("expected NoteSegment placeholders to render")
 	}
 }
+
+func TestWikiPagePromptRendersSafely(t *testing.T) {
+	if WikiPage == "" {
+		t.Fatal("WikiPage prompt must not be empty")
+	}
+	got := Render(WikiPage, map[string]string{
+		"kb_name":        "NLP 知识库",
+		"topic":          "LoRA 微调 {2021}",
+		"related_topics": "[[page:Transformer]]",
+		"chunks":         "[c1 | 第 1 页] {formula}",
+	})
+	if got == WikiPage {
+		t.Fatal("expected WikiPage placeholders to render")
+	}
+}

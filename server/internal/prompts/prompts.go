@@ -17,6 +17,9 @@ var NoteDraft string
 //go:embed note_segment.txt
 var NoteSegment string
 
+//go:embed wiki_page.txt
+var WikiPage string
+
 // Render 只替换模板里原有的 {key}。资料正文里的花括号不会再被扫描，避免死循环。
 func Render(tmpl string, vars map[string]string) string {
 	var b []byte

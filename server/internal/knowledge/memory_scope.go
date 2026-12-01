@@ -624,3 +624,90 @@ func (m *MemoryStore) DocKBIDs(owner string, docIDs []string) []string {
 	}
 	return out
 }
+
+// KBReadyChunks 返回属于 owner 且已就绪文档的切块快照列表，按文档与段落顺序排列，供知识库 Wiki 生成使用。
+func (m *MemoryStore) KBReadyChunks(owner, kbID string) ([]MemoryChunkSnapshot, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	kb, ok := m.kbs[kbID]
+	if !ok || kb.OwnerID != owner {
+		return nil, apperr.ErrNotFound
+	}
+	var docIDs []string
+	for id, doc := range m.docs {
+		if doc.OwnerID == owner && doc.KBID == kbID && doc.Status == "ready" {
+			docIDs = append(docIDs, id)
+		}
+	}
+	sort.Slice(docIDs, func(i, j int) bool {
+		di, dj := m.docs[docIDs[i]], m.docs[docIDs[j]]
+		if !di.CreatedAt.Equal(dj.CreatedAt) {
+			return di.CreatedAt.Before(dj.CreatedAt)
+		}
+		return di.ID < dj.ID
+	})
+	out := make([]MemoryChunkSnapshot, 0)
+	for _, did := range docIDs {
+		doc := m.docs[did]
+		docChunks := make([]chunkRecord, 0, len(m.docChunks[did]))
+		for _, cid := range m.docChunks[did] {
+			if ch, exists := m.chunks[cid]; exists {
+				docChunks = append(docChunks, ch)
+			}
+		}
+		sort.Slice(docChunks, func(i, j int) bool {
+			if docChunks[i].ParagraphIndex != docChunks[j].ParagraphIndex {
+				return docChunks[i].ParagraphIndex < docChunks[j].ParagraphIndex
+			}
+			return docChunks[i].ID < docChunks[j].ID
+		})
+		for _, ch := range docChunks {
+			out = append(out, MemoryChunkSnapshot{
+				ChunkID:        ch.ID,
+				DocumentID:     doc.ID,
+				Title:          doc.Title,
+				PageStart:      ch.PageStart,
+				ParagraphIndex: ch.ParagraphIndex,
+				Text:           ch.Text,
+			})
+		}
+	}
+	return out, nil
+}
+
+// LookupOwnedKBChunks 校验切块是否全部归属于指定 owner 与 kbID，并按输入顺序去重返回快照。
+func (m *MemoryStore) LookupOwnedKBChunks(owner, kbID string, chunkIDs []string) ([]MemoryChunkSnapshot, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	kb, ok := m.kbs[kbID]
+	if !ok || kb.OwnerID != owner {
+		return nil, apperr.ErrNotFound
+	}
+	seen := make(map[string]struct{}, len(chunkIDs))
+	out := make([]MemoryChunkSnapshot, 0, len(chunkIDs))
+	for _, cid := range chunkIDs {
+		if _, dup := seen[cid]; dup {
+			continue
+		}
+		seen[cid] = struct{}{}
+		ch, exists := m.chunks[cid]
+		if !exists {
+			continue
+		}
+		doc, docOK := m.docs[ch.DocumentID]
+		if !docOK || doc.OwnerID != owner || doc.KBID != kbID {
+			continue
+		}
+		out = append(out, MemoryChunkSnapshot{
+			ChunkID:        ch.ID,
+			DocumentID:     doc.ID,
+			Title:          doc.Title,
+			PageStart:      ch.PageStart,
+			ParagraphIndex: ch.ParagraphIndex,
+			Text:           ch.Text,
+		})
+	}
+	return out, nil
+}
