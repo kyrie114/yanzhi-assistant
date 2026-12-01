@@ -570,3 +570,27 @@ func (m *MemoryStore) ListChunkRevisions(owner, docID, chunkID string) ([]Memory
 	}
 	return out, nil
 }
+
+// NoteDocChunks 按段落顺序返回属于指定所有者的文档切块只读列表，供单篇阅读要点生成与出处校验使用。
+func (m *MemoryStore) NoteDocChunks(owner, docID string) ([]MemoryChunkItem, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	doc, ok := m.docs[docID]
+	if !ok || doc.OwnerID != owner {
+		return nil, apperr.ErrNotFound
+	}
+	out := make([]MemoryChunkItem, 0, len(m.docChunks[docID]))
+	for _, cid := range m.docChunks[docID] {
+		if ch, exists := m.chunks[cid]; exists {
+			out = append(out, toMemoryChunkItem(ch))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ParagraphIndex != out[j].ParagraphIndex {
+			return out[i].ParagraphIndex < out[j].ParagraphIndex
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}

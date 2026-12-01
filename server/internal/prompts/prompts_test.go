@@ -27,3 +27,25 @@ func TestReadingTranslatePromptRendersSafely(t *testing.T) {
 		t.Fatal("expected placeholders to render")
 	}
 }
+
+func TestNotePromptsRenderSafely(t *testing.T) {
+	if NoteDraft == "" || NoteSegment == "" {
+		t.Fatal("NoteDraft and NoteSegment prompts must not be empty")
+	}
+	draft := Render(NoteDraft, map[string]string{
+		"title":  "LoRA {Paper}",
+		"chunks": "[c1 | 第 1 页] {formula}",
+	})
+	if draft == NoteDraft {
+		t.Fatal("expected NoteDraft placeholders to render")
+	}
+	seg := Render(NoteSegment, map[string]string{
+		"segment_index": "1",
+		"segment_total": "2",
+		"title":         "LoRA {Paper}",
+		"chunks":        "[c1 | 第 1 页] {formula}",
+	})
+	if seg == NoteSegment {
+		t.Fatal("expected NoteSegment placeholders to render")
+	}
+}

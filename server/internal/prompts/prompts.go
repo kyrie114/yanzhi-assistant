@@ -11,6 +11,12 @@ var GraphExtract string
 //go:embed reading_translate.txt
 var ReadingTranslate string
 
+//go:embed note_draft.txt
+var NoteDraft string
+
+//go:embed note_segment.txt
+var NoteSegment string
+
 // Render 只替换模板里原有的 {key}。资料正文里的花括号不会再被扫描，避免死循环。
 func Render(tmpl string, vars map[string]string) string {
 	var b []byte
