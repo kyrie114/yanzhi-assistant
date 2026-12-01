@@ -129,8 +129,8 @@ func (s *PGStore) SaveVersion(ctx context.Context, owner, docID string, sections
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	// 确保资料存在且属于当前用户
-	var existingDoc uuid.UUID
-	if err := tx.QueryRow(ctx, `SELECT id FROM documents WHERE id = $1 AND owner_id = $2`, docUUID, ownerUUID).Scan(&existingDoc); err != nil {
+	var existingDocID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM documents WHERE id = $1 AND owner_id = $2`, docUUID, ownerUUID).Scan(&existingDocID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Note{}, apperr.ErrNotFound
 		}
@@ -161,7 +161,8 @@ func (s *PGStore) SaveVersion(ctx context.Context, owner, docID string, sections
 		return Note{}, err
 	}
 
-	verUUID := db.MustUUID(uuid.NewString())
+	verID := uuid.NewString()
+	verUUID := db.MustUUID(verID)
 	var updatedAt time.Time
 	err = tx.QueryRow(ctx, `
 		INSERT INTO note_versions (id, note_id, version_no, body, created_at)
@@ -186,9 +187,9 @@ func (s *PGStore) SaveVersion(ctx context.Context, owner, docID string, sections
 	}
 
 	return Note{
-		ID:               noteUUID.String(),
-		DocumentID:       docUUID.String(),
-		CurrentVersionID: verUUID.String(),
+		ID:               noteIDText,
+		DocumentID:       docID,
+		CurrentVersionID: verID,
 		VersionNo:        nextVer,
 		Sections:         CloneSections(sections),
 		CreatedAt:        clock.Format(createdAt),
@@ -203,13 +204,13 @@ func (s *PGStore) ListVersions(ctx context.Context, owner, noteID string) ([]Ver
 		return nil, apperr.ErrNotFound
 	}
 
-	var check uuid.UUID
+	var checkID string
 	err := s.pool.QueryRow(ctx, `
-		SELECT n.id
+		SELECT n.id::text
 		FROM notes n
 		JOIN documents d ON d.id = n.document_id
 		WHERE n.id = $1 AND d.owner_id = $2`,
-		noteUUID, ownerUUID).Scan(&check)
+		noteUUID, ownerUUID).Scan(&checkID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperr.ErrNotFound
 	}

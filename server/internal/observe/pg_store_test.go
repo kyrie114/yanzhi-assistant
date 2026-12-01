@@ -51,11 +51,21 @@ func TestPGStoreObserveLogsAndIngestProgress(t *testing.T) {
 	docID := uuid.New()
 	reqID := uuid.New()
 
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM request_logs WHERE user_id = $1 OR user_id = $2`, ownerA, ownerB)
+		_, _ = pool.Exec(bg, `DELETE FROM model_call_logs WHERE user_id = $1 OR user_id = $2`, ownerA, ownerB)
+		_, _ = pool.Exec(bg, `DELETE FROM jobs WHERE owner_id = $1 OR owner_id = $2`, ownerA, ownerB)
+		_, _ = pool.Exec(bg, `DELETE FROM documents WHERE owner_id = $1 OR owner_id = $2`, ownerA, ownerB)
+		_, _ = pool.Exec(bg, `DELETE FROM knowledge_bases WHERE owner_id = $1 OR owner_id = $2`, ownerA, ownerB)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1 OR id = $2`, ownerA, ownerB)
+	})
+
 	_, err := pool.Exec(ctx, `
-		INSERT INTO users (id, email, name, password_hash, role, email_verified_at)
+		INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at)
 		VALUES
-			($1, $3, 'Obs A', 'hash', 'user', now()),
-			($2, $4, 'Obs B', 'hash', 'user', now())`,
+			($1, $3, 'Obs A', 'hash', 'user', now(), now()),
+			($2, $4, 'Obs B', 'hash', 'user', now(), now())`,
 		ownerA, ownerB,
 		"obs-a-"+ownerA.String()+"@example.edu.cn",
 		"obs-b-"+ownerB.String()+"@example.edu.cn",
@@ -63,17 +73,16 @@ func TestPGStoreObserveLogsAndIngestProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1 OR id = $2`, ownerA, ownerB)
-	})
 
-	_, err = pool.Exec(ctx, `INSERT INTO knowledge_bases (id, owner_id, name) VALUES ($1, $2, 'Obs KB')`, kbID, ownerA)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO knowledge_bases (id, owner_id, name, created_at, updated_at)
+		VALUES ($1, $2, 'Obs KB', now(), now())`, kbID, ownerA)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(ctx, `
-		INSERT INTO documents (id, owner_id, kb_id, title, sha256, status, manual_retry_count)
-		VALUES ($1, $2, $3, 'Obs Doc', 'sha-obs-1', 'parsing', 1)`, docID, ownerA, kbID)
+		INSERT INTO documents (id, owner_id, kb_id, source_type, title, sha256, status, manual_retry_count, created_at, updated_at)
+		VALUES ($1, $2, $3, 'pdf', 'Obs Doc', 'sha-obs-1', 'parsing', 1, now(), now())`, docID, ownerA, kbID)
 	if err != nil {
 		t.Fatal(err)
 	}

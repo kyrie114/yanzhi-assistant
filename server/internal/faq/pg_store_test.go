@@ -47,11 +47,17 @@ func TestPGStoreFAQLifecycleAndMatch(t *testing.T) {
 	ownerB := uuid.New()
 	kbID := uuid.New()
 
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM knowledge_bases WHERE owner_id = $1 OR owner_id = $2`, ownerA, ownerB)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1 OR id = $2`, ownerA, ownerB)
+	})
+
 	_, err := pool.Exec(ctx, `
-		INSERT INTO users (id, email, name, password_hash, role, email_verified_at)
+		INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at)
 		VALUES
-			($1, $3, 'User A', 'hash', 'user', now()),
-			($2, $4, 'User B', 'hash', 'user', now())`,
+			($1, $3, 'User A', 'hash', 'user', now(), now()),
+			($2, $4, 'User B', 'hash', 'user', now(), now())`,
 		ownerA, ownerB,
 		"faq-a-"+ownerA.String()+"@example.edu.cn",
 		"faq-b-"+ownerB.String()+"@example.edu.cn",
@@ -59,10 +65,9 @@ func TestPGStoreFAQLifecycleAndMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1 OR id = $2`, ownerA, ownerB)
-	})
-	_, err = pool.Exec(ctx, `INSERT INTO knowledge_bases (id, owner_id, name) VALUES ($1, $2, 'FAQ PG KB')`, kbID, ownerA)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO knowledge_bases (id, owner_id, name, created_at, updated_at)
+		VALUES ($1, $2, 'FAQ PG KB', now(), now())`, kbID, ownerA)
 	if err != nil {
 		t.Fatal(err)
 	}

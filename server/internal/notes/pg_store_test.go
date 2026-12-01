@@ -45,14 +45,22 @@ func TestPGStoreNotesLifecycleAndIDOR(t *testing.T) {
 	ownerB := uuid.New()
 	kbID := uuid.New()
 	docID := uuid.New()
+	parentID := uuid.New()
 	c1 := uuid.New()
 	c2 := uuid.New()
 
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM documents WHERE owner_id = $1 OR owner_id = $2`, ownerA, ownerB)
+		_, _ = pool.Exec(bg, `DELETE FROM knowledge_bases WHERE owner_id = $1 OR owner_id = $2`, ownerA, ownerB)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1 OR id = $2`, ownerA, ownerB)
+	})
+
 	_, err := pool.Exec(ctx, `
-		INSERT INTO users (id, email, name, password_hash, role, email_verified_at)
+		INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at)
 		VALUES
-			($1, $3, 'User A', 'hash', 'user', now()),
-			($2, $4, 'User B', 'hash', 'user', now())`,
+			($1, $3, 'User A', 'hash', 'user', now(), now()),
+			($2, $4, 'User B', 'hash', 'user', now(), now())`,
 		ownerA, ownerB,
 		"notes-a-"+ownerA.String()+"@example.edu.cn",
 		"notes-b-"+ownerB.String()+"@example.edu.cn",
@@ -60,28 +68,35 @@ func TestPGStoreNotesLifecycleAndIDOR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1 OR id = $2`, ownerA, ownerB)
-	})
 
-	_, err = pool.Exec(ctx, `INSERT INTO knowledge_bases (id, owner_id, name) VALUES ($1, $2, 'Notes KB')`, kbID, ownerA)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO knowledge_bases (id, owner_id, name, created_at, updated_at)
+		VALUES ($1, $2, 'Notes KB', now(), now())`, kbID, ownerA)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(ctx, `
-		INSERT INTO documents (id, owner_id, kb_id, title, content_sha256, size_bytes, status, has_physical_pages, page_count)
-		VALUES ($1, $2, $3, 'PG Notes Paper', $4, 256, 'ready', true, 5)`,
+		INSERT INTO documents (id, owner_id, kb_id, source_type, title, sha256, size_bytes, status, has_physical_pages, page_count, created_at, updated_at)
+		VALUES ($1, $2, $3, 'pdf', 'PG Notes Paper', $4, 256, 'ready', true, 5, now(), now())`,
 		docID, ownerA, kbID, "sha-"+docID.String(),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(ctx, `
-		INSERT INTO chunks (id, document_id, owner_id, kind, page_start, paragraph_index, text, overlap_prefix, version_no, embedding_generation)
+		INSERT INTO parent_chunks (id, document_id, position, page_start, text)
+		VALUES ($1, $2, 1, 2, 'Parent chunk text')`,
+		parentID, docID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO chunks (id, document_id, parent_id, kind, page_start, paragraph_index, text, overlap_prefix, version_no, char_count, term_count, embedding_generation, created_at, updated_at)
 		VALUES
-			($1, $3, $4, 'text', 2, 1, 'Chunk 1 defines problem.', 0, 1, 1),
-			($2, $3, $4, 'text', 4, 2, 'Chunk 2 describes method and setup.', 0, 1, 1)`,
-		c1, c2, docID, ownerA,
+			($1, $3, $4, 'text', 2, 1, 'Chunk 1 defines problem.', 0, 1, 24, 4, 1, now(), now()),
+			($2, $3, $4, 'text', 4, 2, 'Chunk 2 describes method and setup.', 0, 1, 35, 6, 1, now(), now())`,
+		c1, c2, docID, parentID,
 	)
 	if err != nil {
 		t.Fatal(err)

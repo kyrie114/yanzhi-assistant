@@ -78,7 +78,7 @@ func (s *PGStore) ListByKB(ctx context.Context, owner, kbID string) ([]Item, err
 	vRows, err := s.pool.Query(ctx, `
 		SELECT faq_id::text, kind, text
 		FROM faq_variants
-		WHERE faq_id = ANY($1)
+		WHERE faq_id = ANY($1::uuid[])
 		ORDER BY id ASC`,
 		faqUUIDs)
 	if err != nil {
@@ -244,7 +244,7 @@ func (s *PGStore) MatchCandidates(ctx context.Context, owner string, kbIDs []str
 	var err error
 	if kbIDs == nil {
 		rows, err = s.pool.Query(ctx, `
-			SELECT id::text, owner_id::text, kb_id::text, question, answer, question_embedding, embedding_generation, created_at, updated_at
+			SELECT id::text, owner_id::text, kb_id::text, question, answer, question_embedding::text, embedding_generation, created_at, updated_at
 			FROM faqs
 			WHERE owner_id = $1`,
 			ownerUUID)
@@ -254,9 +254,9 @@ func (s *PGStore) MatchCandidates(ctx context.Context, owner string, kbIDs []str
 			return nil, nil
 		}
 		rows, err = s.pool.Query(ctx, `
-			SELECT id::text, owner_id::text, kb_id::text, question, answer, question_embedding, embedding_generation, created_at, updated_at
+			SELECT id::text, owner_id::text, kb_id::text, question, answer, question_embedding::text, embedding_generation, created_at, updated_at
 			FROM faqs
-			WHERE owner_id = $1 AND kb_id = ANY($2)`,
+			WHERE owner_id = $1 AND kb_id = ANY($2::uuid[])`,
 			ownerUUID, kbUUIDs)
 	}
 	if err != nil {
@@ -269,13 +269,14 @@ func (s *PGStore) MatchCandidates(ctx context.Context, owner string, kbIDs []str
 	var faqUUIDs []pgtype.UUID
 	for rows.Next() {
 		var rec Record
-		var qVec *pgvector.Vector
+		var qVecText *string
 		var createdAt, updatedAt time.Time
-		if err := rows.Scan(&rec.ID, &rec.OwnerID, &rec.KBID, &rec.Question, &rec.Answer, &qVec, &rec.Generation, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&rec.ID, &rec.OwnerID, &rec.KBID, &rec.Question, &rec.Answer, &qVecText, &rec.Generation, &createdAt, &updatedAt); err != nil {
 			return nil, err
 		}
-		if qVec != nil {
-			rec.QuestionEmbedding = qVec.Slice()
+		rec.QuestionEmbedding, err = parseNullableVector(qVecText)
+		if err != nil {
+			return nil, err
 		}
 		rec.Similar = []string{}
 		rec.Negative = []string{}
@@ -293,9 +294,9 @@ func (s *PGStore) MatchCandidates(ctx context.Context, owner string, kbIDs []str
 	}
 
 	vRows, err := s.pool.Query(ctx, `
-		SELECT faq_id::text, kind, text, embedding
+		SELECT faq_id::text, kind, text, embedding::text
 		FROM faq_variants
-		WHERE faq_id = ANY($1)
+		WHERE faq_id = ANY($1::uuid[])
 		ORDER BY id ASC`,
 		faqUUIDs)
 	if err != nil {
@@ -305,17 +306,17 @@ func (s *PGStore) MatchCandidates(ctx context.Context, owner string, kbIDs []str
 
 	for vRows.Next() {
 		var fid, kind, txt string
-		var emb *pgvector.Vector
-		if err := vRows.Scan(&fid, &kind, &txt, &emb); err != nil {
+		var embText *string
+		if err := vRows.Scan(&fid, &kind, &txt, &embText); err != nil {
 			return nil, err
 		}
 		idx, ok := indexByID[fid]
 		if !ok {
 			continue
 		}
-		var embSlice []float32
-		if emb != nil {
-			embSlice = emb.Slice()
+		embSlice, err := parseNullableVector(embText)
+		if err != nil {
+			return nil, err
 		}
 		out[idx].Variants = append(out[idx].Variants, VariantRecord{
 			Kind:      kind,
@@ -340,7 +341,7 @@ func (s *PGStore) KBIDsForDocs(ctx context.Context, owner string, docIDs []strin
 	rows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT kb_id::text
 		FROM documents
-		WHERE owner_id = $1 AND id = ANY($2)`,
+		WHERE owner_id = $1 AND id = ANY($2::uuid[])`,
 		ownerUUID, docUUIDs)
 	if err != nil {
 		return nil, err
@@ -363,4 +364,15 @@ func nullableVector(v []float32) any {
 		return nil
 	}
 	return pgvector.NewVector(v)
+}
+
+func parseNullableVector(raw *string) ([]float32, error) {
+	if raw == nil || *raw == "" {
+		return nil, nil
+	}
+	var vec pgvector.Vector
+	if err := vec.Parse(*raw); err != nil {
+		return nil, err
+	}
+	return vec.Slice(), nil
 }

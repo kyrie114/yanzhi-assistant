@@ -49,11 +49,18 @@ func TestPGStoreWikiLifecycleVersionConflictAndRestore(t *testing.T) {
 	parentID := uuid.New()
 	chunkID := uuid.New()
 
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM documents WHERE owner_id = $1 OR owner_id = $2`, ownerA, ownerB)
+		_, _ = pool.Exec(bg, `DELETE FROM knowledge_bases WHERE owner_id = $1 OR owner_id = $2`, ownerA, ownerB)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1 OR id = $2`, ownerA, ownerB)
+	})
+
 	_, err := pool.Exec(ctx, `
-		INSERT INTO users (id, email, name, password_hash, role, email_verified_at)
+		INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at)
 		VALUES
-			($1, $3, 'Wiki A', 'hash', 'user', now()),
-			($2, $4, 'Wiki B', 'hash', 'user', now())`,
+			($1, $3, 'Wiki A', 'hash', 'user', now(), now()),
+			($2, $4, 'Wiki B', 'hash', 'user', now(), now())`,
 		ownerA, ownerB,
 		"wiki-a-"+ownerA.String()+"@example.edu.cn",
 		"wiki-b-"+ownerB.String()+"@example.edu.cn",
@@ -61,17 +68,16 @@ func TestPGStoreWikiLifecycleVersionConflictAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1 OR id = $2`, ownerA, ownerB)
-	})
 
-	_, err = pool.Exec(ctx, `INSERT INTO knowledge_bases (id, owner_id, name) VALUES ($1, $2, 'Wiki PG KB')`, kbID, ownerA)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO knowledge_bases (id, owner_id, name, created_at, updated_at)
+		VALUES ($1, $2, 'Wiki PG KB', now(), now())`, kbID, ownerA)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(ctx, `
-		INSERT INTO documents (id, owner_id, kb_id, title, sha256, status)
-		VALUES ($1, $2, $3, 'PG Paper', 'sha-wiki-pg-1', 'ready')`, docID, ownerA, kbID)
+		INSERT INTO documents (id, owner_id, kb_id, source_type, title, sha256, status, created_at, updated_at)
+		VALUES ($1, $2, $3, 'pdf', 'PG Paper', 'sha-wiki-pg-1', 'ready', now(), now())`, docID, ownerA, kbID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +86,8 @@ func TestPGStoreWikiLifecycleVersionConflictAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(ctx, `
-		INSERT INTO chunks (id, document_id, parent_id, kind, page_start, paragraph_index, text, version_no, char_count, term_count, embedding_generation)
-		VALUES ($1, $2, $3, 'text', 1, 1, 'PG chunk text', 1, 13, 3, 1)`, chunkID, docID, parentID)
+		INSERT INTO chunks (id, document_id, parent_id, kind, page_start, paragraph_index, text, version_no, char_count, term_count, embedding_generation, created_at, updated_at)
+		VALUES ($1, $2, $3, 'text', 1, 1, 'PG chunk text', 1, 13, 3, 1, now(), now())`, chunkID, docID, parentID)
 	if err != nil {
 		t.Fatal(err)
 	}
