@@ -32,6 +32,9 @@ func (h *handler) registerDomainRoutes(mux *http.ServeMux) {
 	if h.notes != nil {
 		h.registerNoteRoutes(mux)
 	}
+	if h.faq != nil {
+		h.registerFAQRoutes(mux)
+	}
 	if h.citations != nil {
 		h.registerCitationRoutes(mux)
 	}

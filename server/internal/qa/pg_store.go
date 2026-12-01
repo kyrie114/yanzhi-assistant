@@ -291,7 +291,7 @@ func (s *PGStore) SaveTurn(ctx context.Context, currentTitle string, turn Persis
 			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 			db.MustUUID(db.NewID()), db.MustUUID(turn.ID),
 			nullableUUID(c.ChunkID), nullableUUID(c.DocumentID),
-			c.TitleSnapshot, c.PageStart, c.Origin, c.GraphSupplement, c.Label)
+			c.TitleSnapshot, nullablePageStart(c.PageStart), c.Origin, c.GraphSupplement, c.Label)
 		if err != nil {
 			return err
 		}
@@ -332,6 +332,13 @@ func uuidSliceOrEmpty(ids []string) []pgtype.UUID {
 func nullableUUID(s string) any {
 	if u, ok := db.UUID(s); ok {
 		return u
+	}
+	return nil
+}
+
+func nullablePageStart(p int) any {
+	if p > 0 {
+		return p
 	}
 	return nil
 }

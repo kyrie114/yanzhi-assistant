@@ -24,6 +24,7 @@ import (
 	"yanzhi/server/internal/account"
 	"yanzhi/server/internal/chunks"
 	"yanzhi/server/internal/citation"
+	"yanzhi/server/internal/faq"
 	"yanzhi/server/internal/graph"
 	"yanzhi/server/internal/httpapi"
 	"yanzhi/server/internal/identity"
@@ -127,8 +128,9 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 		retrieval.DefaultSearchConfig(),
 	)
 	graphMem := graph.NewMemoryStore()
+	faqSvc := faq.NewService(faq.NewMemoryStore(kbStore), gw)
 	qaStore := qa.NewMemoryStore(qa.WithAliveCheck(qa.MemoryAliveChecker(kbStore)))
-	qaSvc := qa.NewService(appCtx, qaStore, kbStore, gw, ret, graphMem)
+	qaSvc := qa.NewService(appCtx, qaStore, kbStore, gw, ret, graphMem, qa.WithFAQMatcher(faqSvc))
 	readingMem := reading.NewMemoryStore(kbStore)
 	readingSvc := reading.NewService(readingMem, gw)
 	chunkSvc := chunks.NewService(chunks.NewMemoryStore(kbStore, graphMem, readingMem), gw)
@@ -142,6 +144,7 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 		httpapi.WithReading(readingSvc),
 		httpapi.WithChunks(chunkSvc),
 		httpapi.WithNotes(noteSvc),
+		httpapi.WithFAQ(faqSvc),
 		httpapi.WithCitations(citationSvc),
 		httpapi.WithLogger(logger),
 		httpapi.WithEmailRestriction(cfg.restrictEmail),
@@ -282,8 +285,9 @@ func serveDatabase() error {
 	for range max(1, cfg.GraphWorkers) {
 		go jobs.Loop(ctx, pool, []string{"graph_extract"}, graphSvc.Extract)
 	}
+	faqSvc := faq.NewService(faq.NewPGStore(pool), gw)
 	qaStore := qa.NewPGStore(pool)
-	qaSvc := qa.NewService(ctx, qaStore, library, gw, ret, graphSvc)
+	qaSvc := qa.NewService(ctx, qaStore, library, gw, ret, graphSvc, qa.WithFAQMatcher(faqSvc))
 	readingSvc := reading.NewService(reading.NewPGStore(pool), gw)
 	chunkSvc := chunks.NewService(chunks.NewPGStore(pool), gw)
 	noteSvc := notes.NewService(notes.NewPGStore(pool), gw)
@@ -303,6 +307,7 @@ func serveDatabase() error {
 			httpapi.WithReading(readingSvc),
 			httpapi.WithChunks(chunkSvc),
 			httpapi.WithNotes(noteSvc),
+			httpapi.WithFAQ(faqSvc),
 			httpapi.WithCitations(citationSvc),
 			httpapi.WithGraph(graphSvc),
 			httpapi.WithSuggestions(httpapi.NewLiveSuggestions(suggestMemory(models, aiClient, pool, logger, cfg.DocTimeout), library)),

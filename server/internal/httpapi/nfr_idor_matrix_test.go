@@ -15,6 +15,7 @@ import (
 	"yanzhi/server/internal/apperr"
 	"yanzhi/server/internal/chunks"
 	"yanzhi/server/internal/citation"
+	"yanzhi/server/internal/faq"
 	"yanzhi/server/internal/graph"
 	"yanzhi/server/internal/knowledge"
 	"yanzhi/server/internal/notes"
@@ -82,6 +83,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 	readingSvc := reading.NewService(readingMem, gw)
 	chunkSvc := chunks.NewService(chunks.NewMemoryStore(kbStore, graphMem, readingMem), gw)
 	noteSvc := notes.NewService(notes.NewMemoryStore(kbStore), gw)
+	faqSvc := faq.NewService(faq.NewMemoryStore(kbStore), gw)
 	citationSvc := citation.NewService(citation.NewMemoryStore(kbStore))
 	docRetry := &nfrFakeDocRetry{}
 	sugFake := &nfrFakeSuggest{}
@@ -92,6 +94,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		WithReading(readingSvc),
 		WithChunks(chunkSvc),
 		WithNotes(noteSvc),
+		WithFAQ(faqSvc),
 		WithCitations(citationSvc),
 		WithGraph(nfrFakeGraph{}),
 		WithGraphRetry(fakeRetry{}),
@@ -197,6 +200,10 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		{"save_notes", http.MethodPost, "/api/v1/documents/" + upA.Doc.ID + "/notes", map[string]any{"sections": []any{}}},
 		{"get_notes", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/notes", nil},
 		{"list_note_versions", http.MethodGet, "/api/v1/notes/00000000-0000-4000-8000-000000000001/versions", nil},
+		{"list_kb_faqs", http.MethodGet, "/api/v1/kbs/" + kbA.ID + "/faqs", nil},
+		{"create_kb_faq", http.MethodPost, "/api/v1/kbs/" + kbA.ID + "/faqs", map[string]any{"question": "q", "answer": "a"}},
+		{"update_faq", http.MethodPut, "/api/v1/faqs/00000000-0000-4000-8000-000000000002", map[string]any{"question": "q", "answer": "a"}},
+		{"delete_faq", http.MethodDelete, "/api/v1/faqs/00000000-0000-4000-8000-000000000002", nil},
 		{"get_reading_page", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/pages/1", nil},
 		{"translate_reading_page", http.MethodPost, "/api/v1/documents/" + upA.Doc.ID + "/pages/1/translation", nil},
 		{"patch_tag", http.MethodPatch, "/api/v1/tags/" + tagA.ID, map[string]any{"name": "hack"}},

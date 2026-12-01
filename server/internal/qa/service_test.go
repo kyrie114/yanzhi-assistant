@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"yanzhi/server/internal/apperr"
+	"yanzhi/server/internal/faq"
 	"yanzhi/server/internal/graph"
 	"yanzhi/server/internal/knowledge"
 	"yanzhi/server/internal/provider"
@@ -943,5 +944,75 @@ func TestPatchDeleteOptionsAndModelErrorSSE(t *testing.T) {
 	}
 	if _, err := h.svc.GetSession(h.ctx, owner, sess.ID); !errors.Is(err, apperr.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after DeleteSession, got %v", err)
+	}
+}
+
+func TestFAQHitDoesNotInvokeRetrievalOrChatModel(t *testing.T) {
+	h := newHarness(t)
+	owner := uuid.NewString()
+	kb, err := h.kb.CreateKB(h.ctx, owner, "FAQ库")
+	if err != nil {
+		t.Fatal(err)
+	}
+	faqSvc := faq.NewService(faq.NewMemoryStore(h.kb), h.gw)
+	svcWithFAQ := qa.NewService(h.ctx, h.qaStore, h.kb, h.gw, h.ret, h.graphMem, qa.WithFAQMatcher(faqSvc))
+
+	// 即使未配置 chat 模型且未入库资料，命中 FAQ 时也直接返回且不调用检索/对话模型
+	h.gw.RemoveModel("chat")
+	h.gw.StreamFn = func(context.Context, string, string, func(string) error) error {
+		t.Fatal("FAQ hit must not call chat StreamFn")
+		return nil
+	}
+	if _, err := faqSvc.Create(h.ctx, owner, kb.ID, faq.Input{
+		Question: "服务器地址",
+		Answer:   "10.0.0.8",
+		Similar:  []string{"实验室机器在哪"},
+		Negative: []string{"服务器论文用了什么数据集"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sess, err := svcWithFAQ.CreateSession(h.ctx, owner, "FAQ测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := svcWithFAQ.StartTurn(h.ctx, owner, sess.ID, "req-faq-hit", qa.AskInput{
+		Question: "实验室机器在哪",
+		Scope:    knowledge.ScopeInput{Type: "kb", KBID: kb.ID},
+	})
+	if err != nil {
+		t.Fatalf("StartTurn FAQ hit: %v", err)
+	}
+	evts := collectEvents(h.ctx, handle.Stream)
+	var tok strings.Builder
+	var citesCount int
+	var gotKind string
+	for _, e := range evts {
+		switch e.Name {
+		case "retrieval":
+			t.Fatalf("FAQ hit must not emit retrieval event")
+		case "token":
+			tok.WriteString(decodeEventMap(t, e)["text"].(string))
+		case "citations":
+			items := decodeEventMap(t, e)["items"].([]any)
+			citesCount = len(items)
+			first := items[0].(map[string]any)
+			if first["origin"] != "faq" || first["label"] != "来自 FAQ" {
+				t.Fatalf("unexpected FAQ citation: %+v", first)
+			}
+		case "done":
+			gotKind, _ = decodeEventMap(t, e)["answer_kind"].(string)
+		}
+	}
+	if tok.String() != "10.0.0.8" || citesCount != 1 || gotKind != "faq" {
+		t.Fatalf("unexpected FAQ stream result: tok=%q cites=%d kind=%q", tok.String(), citesCount, gotKind)
+	}
+
+	// 不应命中问法应交回正常作用域/检索闸门（此处无已完成资料，返回 NO_READY_DOCUMENTS）
+	if _, err := svcWithFAQ.StartTurn(h.ctx, owner, sess.ID, "req-faq-neg", qa.AskInput{
+		Question: "服务器论文用了什么数据集",
+		Scope:    knowledge.ScopeInput{Type: "kb", KBID: kb.ID},
+	}); !errors.Is(err, apperr.ErrNoReadyDocs) {
+		t.Fatalf("expected ErrNoReadyDocs on negative FAQ fallback, got %v", err)
 	}
 }

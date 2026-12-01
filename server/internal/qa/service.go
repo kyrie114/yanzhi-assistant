@@ -172,6 +172,8 @@ type turnRunInput struct {
 	turnID       string
 	currentTitle string
 	question     string
+	faqAnswer    string
+	faqMatched   bool
 	askInput     AskInput
 	resolved     knowledge.ResolvedScope
 }
@@ -198,18 +200,37 @@ func (s *Service) StartTurn(ctx context.Context, owner, sessionID, reqID string,
 		return TurnHandle{}, err
 	}
 	resolved, err := s.scope.ResolveScope(ctx, owner, in.Scope)
+	var noReadyErr error
 	if err != nil {
-		if errors.Is(err, apperr.ErrNoReadyDocs) && IsSmalltalk(question) {
+		if errors.Is(err, apperr.ErrNoReadyDocs) {
 			resolved = knowledge.EmptyScope(owner, in.Scope)
+			noReadyErr = err
 		} else {
 			return TurnHandle{}, err
 		}
 	}
-	if s.models == nil {
-		return TurnHandle{}, apperr.ErrModelMissing
+
+	var faqAnswer string
+	var faqMatched bool
+	if !IsSmalltalk(question) && s.faq != nil {
+		ans, ok, matchErr := s.faq.Match(ctx, resolved, question)
+		if matchErr != nil {
+			return TurnHandle{}, matchErr
+		}
+		faqAnswer = ans
+		faqMatched = ok
 	}
-	if _, err := s.models.RequireModel(ctx, "chat"); err != nil {
-		return TurnHandle{}, err
+
+	if noReadyErr != nil && !IsSmalltalk(question) && !faqMatched {
+		return TurnHandle{}, noReadyErr
+	}
+	if !faqMatched {
+		if s.models == nil {
+			return TurnHandle{}, apperr.ErrModelMissing
+		}
+		if _, err := s.models.RequireModel(ctx, "chat"); err != nil {
+			return TurnHandle{}, err
+		}
 	}
 
 	turnID := db.NewID()
@@ -223,6 +244,8 @@ func (s *Service) StartTurn(ctx context.Context, owner, sessionID, reqID string,
 		turnID:       turnID,
 		currentTitle: currentTitle,
 		question:     question,
+		faqAnswer:    faqAnswer,
+		faqMatched:   faqMatched,
 		askInput:     in,
 		resolved:     resolved,
 	})
@@ -266,6 +289,10 @@ func (s *Service) runTurn(genCtx context.Context, ts *TurnStream, in turnRunInpu
 
 	if IsSmalltalk(in.question) {
 		s.runSmalltalkTurn(genCtx, ts, in)
+		return
+	}
+	if in.faqMatched {
+		s.runFAQTurn(ts, in)
 		return
 	}
 
@@ -546,6 +573,55 @@ func (s *Service) runSmalltalkTurn(genCtx context.Context, ts *TurnStream, in tu
 	ts.Publish("done", map[string]any{
 		"session_id":  in.sessionID,
 		"answer_kind": "smalltalk",
+		"rewritten":   false,
+		"reranked":    false,
+	})
+}
+
+func (s *Service) runFAQTurn(ts *TurnStream, in turnRunInput) {
+	const faqLabel = "来自 FAQ"
+	if in.faqAnswer != "" {
+		ts.Publish("token", map[string]any{"text": in.faqAnswer})
+	}
+	wireCites := []Citation{
+		{
+			Label:           faqLabel,
+			Origin:          "faq",
+			GraphSupplement: false,
+		},
+	}
+	ts.Publish("citations", map[string]any{"items": wireCites})
+
+	if ts.StopRequested() {
+		s.publishCancelled(ts, in.reqID)
+		return
+	}
+	persistCites := []PersistCitation{
+		{
+			TitleSnapshot: "FAQ",
+			Origin:        "faq",
+			Label:         faqLabel,
+		},
+	}
+	if err := s.persistTurn(in, PersistTurn{
+		ID:         in.turnID,
+		SessionID:  in.sessionID,
+		Question:   in.question,
+		Answer:     in.faqAnswer,
+		AnswerKind: "faq",
+		Rewritten:  false,
+		Reranked:   false,
+		WebSearch:  in.askInput.WebSearch,
+		Scope:      in.resolved.WireScope(),
+		Citations:  persistCites,
+		CreatedAt:  s.nowFn().UTC(),
+	}); err != nil {
+		ts.Publish("error", map[string]any{"code": "INTERNAL_ERROR", "message": "保存回答失败", "request_id": in.reqID})
+		return
+	}
+	ts.Publish("done", map[string]any{
+		"session_id":  in.sessionID,
+		"answer_kind": "faq",
 		"rewritten":   false,
 		"reranked":    false,
 	})

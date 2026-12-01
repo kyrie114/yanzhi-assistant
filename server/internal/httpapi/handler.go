@@ -51,6 +51,7 @@ type handler struct {
 	reading       ReadingBackend
 	chunks        ChunkBackend
 	notes         NoteBackend
+	faq           FAQBackend
 	citations     CitationBackend
 	graphs        GraphBrowse
 	graphRetry    GraphRetry
