@@ -44,6 +44,7 @@ import (
 	"yanzhi/server/internal/reading"
 	"yanzhi/server/internal/retrieval"
 	"yanzhi/server/internal/suggest"
+	"yanzhi/server/internal/wiki"
 )
 
 const usage = "Usage: server --in-memory (or ACCOUNT_STORE=memory); JWT_SECRET must contain at least 32 bytes. Optional: HTTP_ADDR, BCRYPT_COST, FILES_ROOT, EMAIL_VERIFICATION_REQUIRED."
@@ -139,6 +140,7 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	citationSvc := citation.NewService(citation.NewMemoryStore(kbStore))
 	obsMem := observe.NewMemoryStore(kbStore, gw)
 	obsSvc := observe.NewService(obsMem)
+	wikiSvc := wiki.NewService(wiki.NewMemoryStore(kbStore), gw)
 
 	logger := applog.New(os.Stdout)
 	handler := httpapi.NewHandler(svc,
@@ -150,6 +152,7 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 		httpapi.WithFAQ(faqSvc),
 		httpapi.WithCitations(citationSvc),
 		httpapi.WithObserve(obsSvc),
+		httpapi.WithWiki(wikiSvc),
 		httpapi.WithLogger(logger),
 		httpapi.WithRequestLogSink(obsMem),
 		httpapi.WithEmailRestriction(cfg.restrictEmail),
@@ -298,6 +301,7 @@ func serveDatabase() error {
 	noteSvc := notes.NewService(notes.NewPGStore(pool), gw)
 	citationSvc := citation.NewService(citation.NewPGStore(pool))
 	obsSvc := observe.NewService(observe.NewPGStore(pool))
+	wikiSvc := wiki.NewService(wiki.NewPGStore(pool), gw)
 
 	listener, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
@@ -316,6 +320,7 @@ func serveDatabase() error {
 			httpapi.WithFAQ(faqSvc),
 			httpapi.WithCitations(citationSvc),
 			httpapi.WithObserve(obsSvc),
+			httpapi.WithWiki(wikiSvc),
 			httpapi.WithGraph(graphSvc),
 			httpapi.WithSuggestions(httpapi.NewLiveSuggestions(suggestMemory(models, aiClient, pool, logger, cfg.DocTimeout), library)),
 			httpapi.WithLogger(logger),

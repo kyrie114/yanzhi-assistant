@@ -59,6 +59,7 @@ type handler struct {
 	faq           FAQBackend
 	citations     CitationBackend
 	observe       ObserveBackend
+	wiki          WikiBackend
 	graphs        GraphBrowse
 	graphRetry    GraphRetry
 	docRetry      DocumentRetry
@@ -219,7 +220,7 @@ func (h *handler) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusForbidden
 		case "NOT_FOUND":
 			status = http.StatusNotFound
-		case "EMAIL_TAKEN", "DUPLICATE_DOCUMENT", "DOCUMENT_NOT_READY", "NO_READY_DOCUMENTS", "RETRY_EXHAUSTED", "TAG_EXISTS", "MODEL_NOT_CONFIGURED", "REINDEX_CONFIRMATION_REQUIRED", "IDEMPOTENCY_CONFLICT", "STREAM_CLOSED":
+		case "EMAIL_TAKEN", "DUPLICATE_DOCUMENT", "DOCUMENT_NOT_READY", "NO_READY_DOCUMENTS", "RETRY_EXHAUSTED", "TAG_EXISTS", "MODEL_NOT_CONFIGURED", "REINDEX_CONFIRMATION_REQUIRED", "IDEMPOTENCY_CONFLICT", "STREAM_CLOSED", "VERSION_CONFLICT":
 			status = http.StatusConflict
 		case "FILE_TOO_LARGE":
 			status = http.StatusRequestEntityTooLarge

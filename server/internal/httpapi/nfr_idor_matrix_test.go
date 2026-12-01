@@ -26,6 +26,7 @@ import (
 	"yanzhi/server/internal/reading"
 	"yanzhi/server/internal/retrieval"
 	"yanzhi/server/internal/suggest"
+	"yanzhi/server/internal/wiki"
 )
 
 type nfrFakeSuggest struct{ owner string }
@@ -87,6 +88,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 	faqSvc := faq.NewService(faq.NewMemoryStore(kbStore), gw)
 	citationSvc := citation.NewService(citation.NewMemoryStore(kbStore))
 	obsSvc := observe.NewService(observe.NewMemoryStore(kbStore, gw))
+	wikiSvc := wiki.NewService(wiki.NewMemoryStore(kbStore), gw)
 	docRetry := &nfrFakeDocRetry{}
 	sugFake := &nfrFakeSuggest{}
 
@@ -99,6 +101,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		WithFAQ(faqSvc),
 		WithCitations(citationSvc),
 		WithObserve(obsSvc),
+		WithWiki(wikiSvc),
 		WithGraph(nfrFakeGraph{}),
 		WithGraphRetry(fakeRetry{}),
 		WithDocumentRetry(docRetry),
@@ -208,6 +211,13 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		{"create_kb_faq", http.MethodPost, "/api/v1/kbs/" + kbA.ID + "/faqs", map[string]any{"question": "q", "answer": "a"}},
 		{"update_faq", http.MethodPut, "/api/v1/faqs/00000000-0000-4000-8000-000000000002", map[string]any{"question": "q", "answer": "a"}},
 		{"delete_faq", http.MethodDelete, "/api/v1/faqs/00000000-0000-4000-8000-000000000002", nil},
+		{"start_wiki_gen", http.MethodPost, "/api/v1/kbs/" + kbA.ID + "/wiki/generations", nil},
+		{"get_wiki_gen", http.MethodGet, "/api/v1/kbs/" + kbA.ID + "/wiki/generations/00000000-0000-4000-8000-000000000003", nil},
+		{"list_wiki_pages", http.MethodGet, "/api/v1/kbs/" + kbA.ID + "/wiki/pages", nil},
+		{"get_wiki_page", http.MethodGet, "/api/v1/wiki/pages/00000000-0000-4000-8000-000000000004", nil},
+		{"put_wiki_page", http.MethodPut, "/api/v1/wiki/pages/00000000-0000-4000-8000-000000000004", map[string]any{"title": "t", "body": "b", "base_version_id": "v1", "sources": []map[string]string{{"chunk_id": chunkA}}}},
+		{"list_wiki_versions", http.MethodGet, "/api/v1/wiki/pages/00000000-0000-4000-8000-000000000004/versions", nil},
+		{"restore_wiki_version", http.MethodPost, "/api/v1/wiki/pages/00000000-0000-4000-8000-000000000004/versions/00000000-0000-4000-8000-000000000005/restore", nil},
 		{"get_reading_page", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/pages/1", nil},
 		{"translate_reading_page", http.MethodPost, "/api/v1/documents/" + upA.Doc.ID + "/pages/1/translation", nil},
 		{"patch_tag", http.MethodPatch, "/api/v1/tags/" + tagA.ID, map[string]any{"name": "hack"}},
