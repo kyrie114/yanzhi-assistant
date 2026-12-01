@@ -603,6 +603,7 @@ onBeforeUnmount(() => {
           <div class="form-inline muted" style="margin-top: 8px; font-size: 12px">
             <span>{{ formatBeijingTime(turn.createdAt) }}</span>
             <span v-if="turn.answerKind === 'refused'" class="badge badge-warn">未找到依据</span>
+            <span v-if="turn.answerKind === 'faq'" class="badge badge-info">来自 FAQ</span>
             <span v-if="turn.answerKind === 'smalltalk'" class="badge">寒暄</span>
             <span v-if="turn.rewritten" class="badge badge-info">已改写查询</span>
             <span v-if="turn.reranked" class="badge badge-info">已重排</span>

@@ -16,6 +16,8 @@ import {
   parseDocPage,
   parseDocumentNote,
   parseDocumentNoteResponse,
+  parseFAQItem,
+  parseFAQList,
   parseGraphEdgeDetail,
   parseGraphExtraction,
   parseGraphNodeDetail,
@@ -45,6 +47,7 @@ import {
   type CitationStyle,
   type Doc,
   type DocumentNote,
+  type FAQItem,
   type GBTVersion,
   type GraphEdgeDetail,
   type GraphExtraction,
@@ -370,6 +373,37 @@ export function saveDocumentNote(docId: string, sections: NoteSection[]): Promis
 
 export function listNoteVersions(noteId: string): Promise<NoteVersion[]> {
   return request(`/api/v1/notes/${encodeURIComponent(noteId)}/versions`, parseNoteVersionList);
+}
+
+export interface FAQInput {
+  question: string;
+  answer: string;
+  similar: string[];
+  negative: string[];
+}
+
+export function listKBFAQs(kbId: string): Promise<FAQItem[]> {
+  return request(`/api/v1/kbs/${encodeURIComponent(kbId)}/faqs`, parseFAQList);
+}
+
+export function createKBFAQ(kbId: string, input: FAQInput): Promise<FAQItem> {
+  return request(`/api/v1/kbs/${encodeURIComponent(kbId)}/faqs`, parseFAQItem, {
+    method: 'POST',
+    body: input,
+  });
+}
+
+export function updateFAQ(faqId: string, input: FAQInput): Promise<FAQItem> {
+  return request(`/api/v1/faqs/${encodeURIComponent(faqId)}`, parseFAQItem, {
+    method: 'PUT',
+    body: input,
+  });
+}
+
+export function deleteFAQ(faqId: string): Promise<void> {
+  return request(`/api/v1/faqs/${encodeURIComponent(faqId)}`, noop, {
+    method: 'DELETE',
+  });
 }
 
 export function getGraph(scope: GraphScope): Promise<GraphView> {

@@ -2,7 +2,7 @@ import type { DocStatus } from '../lib/status';
 
 export type UserRole = '注册用户' | '系统管理员';
 export type GraphStatus = '待抽取' | '抽取中' | '已完成' | '失败';
-export type AnswerKind = 'kb' | 'smalltalk' | 'refused';
+export type AnswerKind = 'kb' | 'faq' | 'smalltalk' | 'refused';
 export type ModelKind = 'chat' | 'embedding' | 'rerank' | 'vision';
 export type CitationStyle = 'bibtex' | 'gbt7714';
 export type GBTVersion = '2025' | '2015';
@@ -134,6 +134,17 @@ export interface NoteVersion {
   versionNo: number;
   sections: NoteSection[];
   createdAt: string;
+}
+
+export interface FAQItem {
+  id: string;
+  kbId: string;
+  question: string;
+  answer: string;
+  similar: string[];
+  negative: string[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CitationMissing {
@@ -387,7 +398,7 @@ function parseGraphStatus(val: unknown): GraphStatus | null {
 }
 
 function parseAnswerKind(val: unknown): AnswerKind {
-  if (val === 'kb' || val === 'smalltalk' || val === 'refused') {
+  if (val === 'kb' || val === 'faq' || val === 'smalltalk' || val === 'refused') {
     return val;
   }
   return 'kb';
@@ -869,6 +880,26 @@ export function parseNoteVersionList(raw: unknown): NoteVersion[] {
   const obj = expectRecord(raw, 'NoteVersionList');
   const rawItems = Array.isArray(obj.items) ? obj.items : [];
   return rawItems.map(parseNoteVersion);
+}
+
+export function parseFAQItem(raw: unknown): FAQItem {
+  const obj = expectRecord(raw, 'FAQItem');
+  return {
+    id: reqString(obj, 'id'),
+    kbId: optString(obj, 'kb_id', ''),
+    question: optString(obj, 'question', ''),
+    answer: optString(obj, 'answer', ''),
+    similar: optStringArray(obj, 'similar'),
+    negative: optStringArray(obj, 'negative'),
+    createdAt: optString(obj, 'created_at', ''),
+    updatedAt: optString(obj, 'updated_at', ''),
+  };
+}
+
+export function parseFAQList(raw: unknown): FAQItem[] {
+  const obj = expectRecord(raw, 'FAQList');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  return rawItems.map(parseFAQItem);
 }
 
 export function parseCitationExportResult(raw: unknown): CitationExportResult {

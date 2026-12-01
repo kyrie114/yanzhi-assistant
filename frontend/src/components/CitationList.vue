@@ -70,7 +70,8 @@ async function toggleCitation(c: Citation, idx: number): Promise<void> {
     <div class="muted" style="margin-bottom: 6px; font-weight: 600">出处</div>
     <div class="tag-chip-list">
       <template v-for="(c, idx) in citations" :key="keyOf(c, idx)">
-        <span v-if="isDeleted(c)" class="badge">来源已删除</span>
+        <span v-if="c.origin === 'faq'" class="badge badge-info">{{ c.label || '来自 FAQ' }}</span>
+        <span v-else-if="isDeleted(c)" class="badge">来源已删除</span>
         <button
           v-else
           type="button"

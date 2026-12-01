@@ -2,10 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import {
+  createKBFAQ,
+  deleteFAQ,
   exportCitations,
   getKB,
   listDocuments,
+  listKBFAQs,
   listTags,
+  updateFAQ,
   uploadDocument,
 } from '../api/endpoints';
 import { ApiError } from '../api/http';
@@ -13,6 +17,7 @@ import type {
   CitationExportResult,
   CitationStyle,
   Doc,
+  FAQItem,
   GBTVersion,
   KB,
   Tag,
@@ -20,6 +25,7 @@ import type {
 import IngestStatus from '../components/IngestStatus.vue';
 import TagManager from '../components/TagManager.vue';
 import { downloadTextFile, formatMissingCitation } from '../lib/citation';
+import { formatLineList, parseLineList } from '../lib/faq';
 import { needsPolling } from '../lib/status';
 import { formatBeijingTime } from '../lib/time';
 import { parseOptionalInt, validatePDFFile } from '../lib/validate';
@@ -72,6 +78,18 @@ const exporting = ref(false);
 const exportError = ref('');
 const exportResult = ref<CitationExportResult | null>(null);
 const exportCopied = ref(false);
+
+const faqs = ref<FAQItem[]>([]);
+const faqLoading = ref(false);
+const faqQuestion = ref('');
+const faqAnswer = ref('');
+const faqSimilarText = ref('');
+const faqNegativeText = ref('');
+const editingFaqId = ref<string | null>(null);
+const deletingFaqId = ref<string | null>(null);
+const faqSaving = ref(false);
+const faqError = ref('');
+const faqMsg = ref('');
 
 const allVisibleSelected = computed(
   () => docs.value.length > 0 && docs.value.every((d) => selectedDocIds.value.includes(d.id)),
@@ -137,7 +155,7 @@ async function loadInitial(): Promise<void> {
     const [kbData, tagList] = await Promise.all([getKB(kbId.value), listTags()]);
     kb.value = kbData;
     tags.value = tagList;
-    await fetchDocuments(false);
+    await Promise.all([fetchDocuments(false), fetchFAQs()]);
   } catch (err) {
     loadError.value = err instanceof ApiError ? err.message : '加载知识库失败';
   } finally {
@@ -316,6 +334,90 @@ function onDownloadBatchExport(): void {
     return;
   }
   downloadTextFile(exportResult.value.content, exportResult.value.fileName);
+}
+
+async function fetchFAQs(): Promise<void> {
+  faqLoading.value = true;
+  faqError.value = '';
+  try {
+    faqs.value = await listKBFAQs(kbId.value);
+  } catch (err) {
+    faqError.value = err instanceof ApiError ? err.message : '加载 FAQ 列表失败';
+  } finally {
+    faqLoading.value = false;
+  }
+}
+
+function startEditFAQ(item: FAQItem): void {
+  editingFaqId.value = item.id;
+  deletingFaqId.value = null;
+  faqQuestion.value = item.question;
+  faqAnswer.value = item.answer;
+  faqSimilarText.value = formatLineList(item.similar);
+  faqNegativeText.value = formatLineList(item.negative);
+  faqError.value = '';
+  faqMsg.value = '';
+}
+
+function resetFAQForm(): void {
+  editingFaqId.value = null;
+  faqQuestion.value = '';
+  faqAnswer.value = '';
+  faqSimilarText.value = '';
+  faqNegativeText.value = '';
+}
+
+async function onSubmitFAQ(): Promise<void> {
+  faqError.value = '';
+  faqMsg.value = '';
+  const question = faqQuestion.value.trim();
+  const answer = faqAnswer.value.trim();
+  if (!question || !answer) {
+    faqError.value = '请填写标准问与标准答案';
+    return;
+  }
+  const payload = {
+    question,
+    answer,
+    similar: parseLineList(faqSimilarText.value),
+    negative: parseLineList(faqNegativeText.value),
+  };
+  faqSaving.value = true;
+  try {
+    if (editingFaqId.value) {
+      const updated = await updateFAQ(editingFaqId.value, payload);
+      faqs.value = faqs.value.map((f) => (f.id === updated.id ? updated : f));
+      faqMsg.value = `已更新 FAQ「${updated.question}」`;
+    } else {
+      const created = await createKBFAQ(kbId.value, payload);
+      faqs.value = [created, ...faqs.value];
+      faqMsg.value = `已新增 FAQ「${created.question}」`;
+    }
+    resetFAQForm();
+  } catch (err) {
+    faqError.value = err instanceof ApiError ? err.message : '保存 FAQ 失败';
+  } finally {
+    faqSaving.value = false;
+  }
+}
+
+async function onConfirmDeleteFAQ(id: string): Promise<void> {
+  faqError.value = '';
+  faqMsg.value = '';
+  faqSaving.value = true;
+  try {
+    await deleteFAQ(id);
+    faqs.value = faqs.value.filter((f) => f.id !== id);
+    if (editingFaqId.value === id) {
+      resetFAQForm();
+    }
+    deletingFaqId.value = null;
+    faqMsg.value = 'FAQ 已删除';
+  } catch (err) {
+    faqError.value = err instanceof ApiError ? err.message : '删除 FAQ 失败';
+  } finally {
+    faqSaving.value = false;
+  }
 }
 
 async function onTagsChanged(): Promise<void> {
@@ -630,6 +732,132 @@ onBeforeUnmount(() => {
         >
           下一页
         </button>
+      </div>
+    </section>
+
+    <section id="faqs" class="card" style="margin-top: 16px">
+      <div class="page-head" style="margin-bottom: 12px">
+        <h2 class="card-title" style="margin: 0">FAQ 问答库（共 {{ faqs.length }} 条）</h2>
+      </div>
+      <div v-if="faqError" class="alert alert-error">{{ faqError }}</div>
+      <div v-if="faqMsg" class="alert alert-success">{{ faqMsg }}</div>
+
+      <form class="form-stack" style="margin-bottom: 16px" @submit.prevent="onSubmitFAQ">
+        <div class="grid-2" style="gap: 12px">
+          <div class="form-row">
+            <label for="faq-question">标准问</label>
+            <input
+              id="faq-question"
+              v-model="faqQuestion"
+              class="input"
+              maxlength="500"
+              placeholder="例如：服务器地址"
+              :disabled="faqSaving"
+            />
+          </div>
+          <div class="form-row">
+            <label for="faq-answer">标准答案</label>
+            <input
+              id="faq-answer"
+              v-model="faqAnswer"
+              class="input"
+              maxlength="4000"
+              placeholder="例如：10.0.0.8"
+              :disabled="faqSaving"
+            />
+          </div>
+        </div>
+        <div class="grid-2" style="gap: 12px">
+          <div class="form-row">
+            <label for="faq-similar">相似问法（每行一条，可选）</label>
+            <textarea
+              id="faq-similar"
+              v-model="faqSimilarText"
+              class="textarea"
+              rows="2"
+              placeholder="例如：实验室机器在哪"
+              :disabled="faqSaving"
+            />
+          </div>
+          <div class="form-row">
+            <label for="faq-negative">不应命中的问法（每行一条，可选）</label>
+            <textarea
+              id="faq-negative"
+              v-model="faqNegativeText"
+              class="textarea"
+              rows="2"
+              placeholder="例如：服务器论文用了什么数据集"
+              :disabled="faqSaving"
+            />
+          </div>
+        </div>
+        <div class="form-inline" style="gap: 8px">
+          <button type="submit" class="btn btn-primary" :disabled="faqSaving">
+            {{ faqSaving ? '保存中…' : editingFaqId ? '保存修改' : '新增 FAQ' }}
+          </button>
+          <button
+            v-if="editingFaqId"
+            type="button"
+            class="btn"
+            :disabled="faqSaving"
+            @click="resetFAQForm"
+          >
+            取消编辑
+          </button>
+        </div>
+      </form>
+
+      <div v-if="faqLoading" class="muted">正在加载 FAQ 列表…</div>
+      <div v-else-if="faqs.length === 0" class="muted">暂无 FAQ 条目。</div>
+      <div v-else style="display: flex; flex-direction: column; gap: 10px">
+        <article v-for="item in faqs" :key="item.id" class="chunk-card">
+          <div class="chunk-meta" style="justify-content: space-between; flex-wrap: wrap">
+            <strong>{{ item.question }}</strong>
+            <div class="form-inline" style="gap: 8px">
+              <template v-if="deletingFaqId === item.id">
+                <span class="muted">确认删除？</span>
+                <button
+                  type="button"
+                  class="btn btn-danger btn-sm"
+                  :disabled="faqSaving"
+                  @click="onConfirmDeleteFAQ(item.id)"
+                >
+                  确认删除
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :disabled="faqSaving"
+                  @click="deletingFaqId = null"
+                >
+                  取消
+                </button>
+              </template>
+              <template v-else>
+                <button type="button" class="btn btn-sm" :disabled="faqSaving" @click="startEditFAQ(item)">
+                  编辑
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger-outline btn-sm"
+                  :disabled="faqSaving"
+                  @click="deletingFaqId = item.id"
+                >
+                  删除
+                </button>
+              </template>
+            </div>
+          </div>
+          <div class="chunk-body">{{ item.answer }}</div>
+          <div v-if="item.similar.length > 0" class="form-inline" style="gap: 6px; margin-top: 6px; flex-wrap: wrap">
+            <span class="muted" style="font-size: 12px">相似问法：</span>
+            <span v-for="s in item.similar" :key="s" class="badge badge-info">{{ s }}</span>
+          </div>
+          <div v-if="item.negative.length > 0" class="form-inline" style="gap: 6px; margin-top: 6px; flex-wrap: wrap">
+            <span class="muted" style="font-size: 12px">不应命中：</span>
+            <span v-for="n in item.negative" :key="n" class="badge badge-warn">{{ n }}</span>
+          </div>
+        </article>
       </div>
     </section>
   </div>
