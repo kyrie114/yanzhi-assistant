@@ -232,7 +232,7 @@ onBeforeUnmount(() => {
 <template>
   <div>
     <div class="breadcrumb">
-      <RouterLink to="/documents">全部资料</RouterLink>
+      <RouterLink to="/kbs">知识库</RouterLink>
       <span>/</span>
       <RouterLink :to="`/documents/${docId}`">资料详情</RouterLink>
       <span>/</span>
