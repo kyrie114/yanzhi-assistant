@@ -63,8 +63,8 @@ func NewLibraryHandler(accounts *identity.Service, library knowledge.Service, mo
 	mux.HandleFunc("GET /api/v1/admin/model-configs", h.listModels)
 	mux.HandleFunc("PUT /api/v1/admin/model-configs/{kind}", h.putModel)
 	mux.HandleFunc("POST /api/v1/admin/model-configs/{kind}/connection-tests", h.probeModel)
-	wrapped := applog.AccessMiddleware(domain.logger, domain.reqLogSink, requestID, nil)(mux)
-	return withRequestID(wrapped)
+	wrapped := applog.AccessMiddleware(domain.logger, domain.reqLogSink, requestID, requestUserID)(mux)
+	return withRequestID(withUserIDSlot(wrapped))
 }
 
 type modelStore interface {
@@ -165,14 +165,23 @@ func (h *libraryHandler) changePassword(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *libraryHandler) principal(r *http.Request) (identity.Principal, error) {
+	var (
+		p   identity.Principal
+		err error
+	)
 	if h.authFn != nil {
-		return h.authFn(r)
+		p, err = h.authFn(r)
+	} else {
+		raw, bErr := bearer(r)
+		if bErr != nil {
+			return identity.Principal{}, bErr
+		}
+		p, err = h.accounts.Authenticate(r.Context(), raw)
 	}
-	raw, err := bearer(r)
-	if err != nil {
-		return identity.Principal{}, err
+	if err == nil {
+		setRequestUserID(r, p.UserID)
 	}
-	return h.accounts.Authenticate(r.Context(), raw)
+	return p, err
 }
 
 func (h *libraryHandler) admin(r *http.Request) error {

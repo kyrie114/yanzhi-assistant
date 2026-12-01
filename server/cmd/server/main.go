@@ -32,6 +32,7 @@ import (
 	"yanzhi/server/internal/jobs"
 	"yanzhi/server/internal/knowledge"
 	"yanzhi/server/internal/notes"
+	"yanzhi/server/internal/observe"
 	"yanzhi/server/internal/platform/applog"
 	"yanzhi/server/internal/platform/clock"
 	pconfig "yanzhi/server/internal/platform/config"
@@ -136,6 +137,8 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	chunkSvc := chunks.NewService(chunks.NewMemoryStore(kbStore, graphMem, readingMem), gw)
 	noteSvc := notes.NewService(notes.NewMemoryStore(kbStore), gw)
 	citationSvc := citation.NewService(citation.NewMemoryStore(kbStore))
+	obsMem := observe.NewMemoryStore(kbStore, gw)
+	obsSvc := observe.NewService(obsMem)
 
 	logger := applog.New(os.Stdout)
 	handler := httpapi.NewHandler(svc,
@@ -146,7 +149,9 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 		httpapi.WithNotes(noteSvc),
 		httpapi.WithFAQ(faqSvc),
 		httpapi.WithCitations(citationSvc),
+		httpapi.WithObserve(obsSvc),
 		httpapi.WithLogger(logger),
+		httpapi.WithRequestLogSink(obsMem),
 		httpapi.WithEmailRestriction(cfg.restrictEmail),
 	)
 	return &http.Server{
@@ -292,6 +297,7 @@ func serveDatabase() error {
 	chunkSvc := chunks.NewService(chunks.NewPGStore(pool), gw)
 	noteSvc := notes.NewService(notes.NewPGStore(pool), gw)
 	citationSvc := citation.NewService(citation.NewPGStore(pool))
+	obsSvc := observe.NewService(observe.NewPGStore(pool))
 
 	listener, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
@@ -309,6 +315,7 @@ func serveDatabase() error {
 			httpapi.WithNotes(noteSvc),
 			httpapi.WithFAQ(faqSvc),
 			httpapi.WithCitations(citationSvc),
+			httpapi.WithObserve(obsSvc),
 			httpapi.WithGraph(graphSvc),
 			httpapi.WithSuggestions(httpapi.NewLiveSuggestions(suggestMemory(models, aiClient, pool, logger, cfg.DocTimeout), library)),
 			httpapi.WithLogger(logger),

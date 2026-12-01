@@ -38,6 +38,9 @@ func (h *handler) registerDomainRoutes(mux *http.ServeMux) {
 	if h.citations != nil {
 		h.registerCitationRoutes(mux)
 	}
+	if h.observe != nil {
+		h.registerObserveRoutes(mux)
+	}
 	if h.graphs != nil && h.graphRetry != nil {
 		h.registerGraphRoutes(mux)
 	}

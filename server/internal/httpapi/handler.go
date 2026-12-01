@@ -17,6 +17,11 @@ import (
 )
 
 type requestIDKey struct{}
+type userIDKey struct{}
+
+type userIDSlot struct {
+	id string
+}
 
 type Option func(*handler)
 
@@ -53,6 +58,7 @@ type handler struct {
 	notes         NoteBackend
 	faq           FAQBackend
 	citations     CitationBackend
+	observe       ObserveBackend
 	graphs        GraphBrowse
 	graphRetry    GraphRetry
 	docRetry      DocumentRetry
@@ -81,8 +87,8 @@ func NewHandler(svc *account.Service, opts ...Option) http.Handler {
 	mux.HandleFunc("GET /api/v1/me", h.me)
 
 	h.registerDomainRoutes(mux)
-	wrapped := applog.AccessMiddleware(h.logger, h.reqLogSink, requestID, nil)(mux)
-	return withRequestID(wrapped)
+	wrapped := applog.AccessMiddleware(h.logger, h.reqLogSink, requestID, requestUserID)(mux)
+	return withRequestID(withUserIDSlot(wrapped))
 }
 
 func (h *handler) register(w http.ResponseWriter, r *http.Request) {
@@ -184,14 +190,23 @@ func (h *handler) documents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) caller(r *http.Request) (account.Caller, error) {
+	var (
+		c   account.Caller
+		err error
+	)
 	if h.authFn != nil {
-		return h.authFn(r)
+		c, err = h.authFn(r)
+	} else {
+		raw, bErr := bearer(r)
+		if bErr != nil {
+			return account.Caller{}, bErr
+		}
+		c, err = h.svc.Authenticate(raw)
 	}
-	raw, err := bearer(r)
-	if err != nil {
-		return account.Caller{}, err
+	if err == nil {
+		setRequestUserID(r, c.User.ID)
 	}
-	return h.svc.Authenticate(raw)
+	return c, err
 }
 
 func (h *handler) writeErr(w http.ResponseWriter, r *http.Request, err error) {
@@ -326,6 +341,26 @@ func newRequestUUID() string {
 func requestID(r *http.Request) string {
 	id, _ := r.Context().Value(requestIDKey{}).(string)
 	return id
+}
+
+func withUserIDSlot(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), userIDKey{}, &userIDSlot{})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func setRequestUserID(r *http.Request, id string) {
+	if slot, _ := r.Context().Value(userIDKey{}).(*userIDSlot); slot != nil && id != "" {
+		slot.id = id
+	}
+}
+
+func requestUserID(r *http.Request) string {
+	if slot, _ := r.Context().Value(userIDKey{}).(*userIDSlot); slot != nil {
+		return slot.id
+	}
+	return ""
 }
 
 func validUUID(s string) bool {

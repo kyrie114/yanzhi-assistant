@@ -294,22 +294,22 @@ func synthesizeIngestProgress(doc knowledge.Doc, manualRetries int) IngestProgre
 	attempt := 1
 	byName := make(map[string]StageInfo, len(StageOrder))
 	switch doc.Status {
-	case "ready":
+	case "ready", "已完成":
 		for _, name := range StageOrder {
 			byName[name] = StageInfo{Name: name, Status: "succeeded"}
 		}
-	case "embedding":
+	case "embedding", "向量化中":
 		for _, name := range StageOrder[:4] {
 			byName[name] = StageInfo{Name: name, Status: "succeeded"}
 		}
 		byName["embed"] = StageInfo{Name: "embed", Status: "running"}
-	case "parsing":
+	case "parsing", "解析中":
 		byName["fetch"] = StageInfo{Name: "fetch", Status: "succeeded"}
 		byName["parse"] = StageInfo{Name: "parse", Status: "running"}
-	case "failed":
+	case "failed", "失败":
 		byName["fetch"] = StageInfo{Name: "fetch", Status: "succeeded"}
 		byName["parse"] = StageInfo{Name: "parse", Status: "failed"}
-	case "uploaded":
+	case "uploaded", "pending", "待处理":
 		attempt = 0
 	}
 	return IngestProgress{

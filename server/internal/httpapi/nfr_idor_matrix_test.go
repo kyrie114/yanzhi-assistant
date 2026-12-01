@@ -19,6 +19,7 @@ import (
 	"yanzhi/server/internal/graph"
 	"yanzhi/server/internal/knowledge"
 	"yanzhi/server/internal/notes"
+	"yanzhi/server/internal/observe"
 	"yanzhi/server/internal/platform/clock"
 	"yanzhi/server/internal/provider"
 	"yanzhi/server/internal/qa"
@@ -85,6 +86,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 	noteSvc := notes.NewService(notes.NewMemoryStore(kbStore), gw)
 	faqSvc := faq.NewService(faq.NewMemoryStore(kbStore), gw)
 	citationSvc := citation.NewService(citation.NewMemoryStore(kbStore))
+	obsSvc := observe.NewService(observe.NewMemoryStore(kbStore, gw))
 	docRetry := &nfrFakeDocRetry{}
 	sugFake := &nfrFakeSuggest{}
 
@@ -96,6 +98,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		WithNotes(noteSvc),
 		WithFAQ(faqSvc),
 		WithCitations(citationSvc),
+		WithObserve(obsSvc),
 		WithGraph(nfrFakeGraph{}),
 		WithGraphRetry(fakeRetry{}),
 		WithDocumentRetry(docRetry),
@@ -185,6 +188,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		{"patch_kb_settings", http.MethodPatch, "/api/v1/kbs/" + kbA.ID + "/settings", map[string]any{"graph_enabled": false}},
 		{"get_kb_suggest", http.MethodGet, "/api/v1/kbs/" + kbA.ID + "/suggested-questions", nil},
 		{"get_doc", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID, nil},
+		{"get_doc_ingest", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/ingest", nil},
 		{"patch_doc", http.MethodPatch, "/api/v1/documents/" + upA.Doc.ID, map[string]any{"title": "hack"}},
 		{"delete_doc", http.MethodDelete, "/api/v1/documents/" + upA.Doc.ID, nil},
 		{"download_doc", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/file", nil},
@@ -267,6 +271,12 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 	st, _, body = do(t, h, http.MethodPost, "/api/v1/documents/"+upA.Doc.ID+"/retries", tokenA, nil)
 	if st != http.StatusOK || docRetry.called != 1 {
 		t.Fatalf("owner retry failed: status=%d called=%d body=%s", st, docRetry.called, body)
+	}
+
+	// Normal users cannot query /admin/logs (403 FORBIDDEN)
+	for _, tok := range []string{tokenA, tokenB} {
+		st, _, b := do(t, h, http.MethodGet, "/api/v1/admin/logs", tok, nil)
+		mustError(t, st, b, http.StatusForbidden, "FORBIDDEN", "没有权限执行此操作")
 	}
 }
 
