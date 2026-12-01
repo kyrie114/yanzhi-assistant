@@ -1,3 +1,4 @@
+import { buildAdminLogsQuery, type AdminLogFilterInput } from '../lib/observe';
 import {
   downloadFileBlob,
   openSSE,
@@ -7,6 +8,7 @@ import {
   type SSEConnection,
 } from './http';
 import {
+  parseAdminLogPage,
   parseChunkDetail,
   parseChunkItem,
   parseChunkPage,
@@ -22,6 +24,7 @@ import {
   parseGraphExtraction,
   parseGraphNodeDetail,
   parseGraphView,
+  parseIngestProgress,
   parseSuggestedQuestions,
   parseHealthStatus,
   parseKB,
@@ -40,6 +43,7 @@ import {
   parseTagList,
   parseUnresolvedReferences,
   serializeScope,
+  type AdminLogPage,
   type ChunkDetail,
   type ChunkItem,
   type ChunkRevision,
@@ -54,6 +58,7 @@ import {
   type GraphNodeDetail,
   type GraphScope,
   type GraphView,
+  type IngestProgress,
   type SuggestedQuestions,
   type HealthStatus,
   type KB,
@@ -599,4 +604,13 @@ export function testModelConnection(
       dimension: input.dimension ?? 0,
     },
   });
+}
+
+export function getAdminLogs(filter: AdminLogFilterInput): Promise<AdminLogPage> {
+  const qs = buildAdminLogsQuery(filter).toString();
+  return request(`/api/v1/admin/logs?${qs}`, parseAdminLogPage);
+}
+
+export function getDocumentIngest(docId: string): Promise<IngestProgress> {
+  return request(`/api/v1/documents/${encodeURIComponent(docId)}/ingest`, parseIngestProgress);
 }

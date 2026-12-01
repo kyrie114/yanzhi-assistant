@@ -94,6 +94,12 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, role: '系统管理员' },
   },
   {
+    path: '/admin/logs',
+    name: 'admin-logs',
+    component: () => import('./pages/AdminLogsView.vue'),
+    meta: { requiresAuth: true, role: '系统管理员' },
+  },
+  {
     path: '/:pathMatch(.*)*',
     redirect: () => defaultHomePath(useAuth().role.value),
   },

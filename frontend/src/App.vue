@@ -39,6 +39,7 @@ async function onLogout(): Promise<void> {
         <nav v-if="isAuthenticated" class="nav-links" aria-label="主导航">
           <template v-if="isAdmin">
             <RouterLink class="nav-link" to="/admin/models">模型配置</RouterLink>
+            <RouterLink class="nav-link" to="/admin/logs">运行日志</RouterLink>
           </template>
           <template v-else>
             <RouterLink class="nav-link" to="/kbs">知识库</RouterLink>

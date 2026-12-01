@@ -296,6 +296,52 @@ export interface ReadingPage {
   cached: boolean;
 }
 
+export type AdminLogType = 'request' | 'ingest' | 'graph' | 'research' | 'model';
+
+export interface AdminLogItem {
+  id: string;
+  type: AdminLogType;
+  requestId: string;
+  userId: string;
+  method: string;
+  path: string;
+  kind: string;
+  targetId: string;
+  model: string;
+  status: string;
+  statusCode: number | null;
+  elapsedMs: number | null;
+  attempt: number | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  promptHash: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface AdminLogPage {
+  items: AdminLogItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface IngestStage {
+  name: string;
+  status: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface IngestProgress {
+  documentId: string;
+  documentStatus: string;
+  attempt: number;
+  manualRetryCount: number;
+  heartbeatAt: string | null;
+  stages: IngestStage[];
+}
+
 export type UnknownRecord = Record<string, unknown>;
 
 export function isRecord(val: unknown): val is UnknownRecord {
@@ -931,4 +977,68 @@ export function serializeScope(scope: QAScope): UnknownRecord {
     case 'documents':
       return { type: 'documents', document_ids: scope.documentIds };
   }
+}
+
+function parseAdminLogType(val: unknown): AdminLogType {
+  if (val === 'request' || val === 'ingest' || val === 'graph' || val === 'research' || val === 'model') {
+    return val;
+  }
+  return 'request';
+}
+
+export function parseAdminLogItem(raw: unknown): AdminLogItem {
+  const obj = expectRecord(raw, 'AdminLogItem');
+  return {
+    id: reqString(obj, 'id'),
+    type: parseAdminLogType(obj.type),
+    requestId: optString(obj, 'request_id', ''),
+    userId: optString(obj, 'user_id', ''),
+    method: optString(obj, 'method', ''),
+    path: optString(obj, 'path', ''),
+    kind: optString(obj, 'kind', ''),
+    targetId: optString(obj, 'target_id', ''),
+    model: optString(obj, 'model', ''),
+    status: optString(obj, 'status', ''),
+    statusCode: optNullableNumber(obj, 'status_code'),
+    elapsedMs: optNullableNumber(obj, 'elapsed_ms'),
+    attempt: optNullableNumber(obj, 'attempt'),
+    promptTokens: optNullableNumber(obj, 'prompt_tokens'),
+    completionTokens: optNullableNumber(obj, 'completion_tokens'),
+    promptHash: optString(obj, 'prompt_hash', ''),
+    summary: optString(obj, 'summary', ''),
+    createdAt: optString(obj, 'created_at', ''),
+  };
+}
+
+export function parseAdminLogPage(raw: unknown): AdminLogPage {
+  const obj = expectRecord(raw, 'AdminLogPage');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  return {
+    items: rawItems.map(parseAdminLogItem),
+    total: Math.max(0, optNumber(obj, 'total', 0)),
+    page: Math.max(1, optNumber(obj, 'page', 1)),
+    pageSize: Math.max(1, optNumber(obj, 'page_size', 50)),
+  };
+}
+
+export function parseIngestProgress(raw: unknown): IngestProgress {
+  const obj = expectRecord(raw, 'IngestProgress');
+  const rawStages = Array.isArray(obj.stages) ? obj.stages : [];
+  const stages: IngestStage[] = rawStages.map((item) => {
+    const rec = expectRecord(item, 'IngestStage');
+    return {
+      name: optString(rec, 'name', ''),
+      status: optString(rec, 'status', 'pending'),
+      startedAt: optNullableString(rec, 'started_at'),
+      finishedAt: optNullableString(rec, 'finished_at'),
+    };
+  });
+  return {
+    documentId: reqString(obj, 'document_id'),
+    documentStatus: optString(obj, 'document_status', ''),
+    attempt: Math.max(0, optNumber(obj, 'attempt', 0)),
+    manualRetryCount: Math.max(0, optNumber(obj, 'manual_retry_count', 0)),
+    heartbeatAt: optNullableString(obj, 'heartbeat_at'),
+    stages,
+  };
 }

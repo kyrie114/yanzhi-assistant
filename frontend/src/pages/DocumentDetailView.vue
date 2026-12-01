@@ -7,6 +7,7 @@ import {
   exportCitations,
   generateNoteDraft,
   getDocument,
+  getDocumentIngest,
   getDocumentNote,
   listChunkRevisions,
   listDocumentChunks,
@@ -27,6 +28,7 @@ import type {
   Doc,
   DocumentNote,
   GBTVersion,
+  IngestProgress,
   NoteDraft,
   NoteVersion,
   Tag,
@@ -34,6 +36,7 @@ import type {
 import IngestStatus from '../components/IngestStatus.vue';
 import { downloadTextFile, formatMissingCitation } from '../lib/citation';
 import { formatNoteCitationLabel, readingPageTarget } from '../lib/notes';
+import { stageBadgeClass, stageLabel, stageStatusLabel } from '../lib/observe';
 import { formatBeijingTime, formatBytes } from '../lib/time';
 import { parseOptionalInt } from '../lib/validate';
 
@@ -42,6 +45,7 @@ const router = useRouter();
 const docId = computed(() => String(route.params.id ?? ''));
 
 const doc = ref<Doc | null>(null);
+const ingestProgress = ref<IngestProgress | null>(null);
 const tags = ref<Tag[]>([]);
 const loading = ref(true);
 const loadError = ref('');
@@ -139,9 +143,14 @@ onMounted(async () => {
   loading.value = true;
   loadError.value = '';
   try {
-    const [d, tagList] = await Promise.all([getDocument(docId.value), listTags()]);
+    const [d, tagList, prog] = await Promise.all([
+      getDocument(docId.value),
+      listTags(),
+      getDocumentIngest(docId.value).catch(() => null),
+    ]);
     doc.value = d;
     tags.value = tagList;
+    ingestProgress.value = prog;
     syncForm(d);
     if (d.status === '已完成') {
       void loadChunks(1);
@@ -585,6 +594,24 @@ async function toggleNoteHistory(): Promise<void> {
           <div>手动重试次数：{{ doc.manualRetryCount ?? 0 }}</div>
           <div>创建时间：{{ formatBeijingTime(doc.createdAt) }}</div>
           <div v-if="doc.relativePath">相对路径：{{ doc.relativePath }}</div>
+        </div>
+        <div v-if="ingestProgress" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border)">
+          <div class="form-inline" style="justify-content: space-between; margin-bottom: 8px">
+            <span class="muted">
+              入库阶段进度（第 {{ ingestProgress.attempt }} 次尝试
+              <template v-if="ingestProgress.heartbeatAt"> · 最近心跳 {{ formatBeijingTime(ingestProgress.heartbeatAt) }}</template>
+              ）
+            </span>
+          </div>
+          <div class="form-inline" style="flex-wrap: wrap; gap: 8px">
+            <span
+              v-for="st in ingestProgress.stages"
+              :key="st.name"
+              :class="['badge', stageBadgeClass(st.status)]"
+            >
+              {{ stageLabel(st.name) }}：{{ stageStatusLabel(st.status) }}
+            </span>
+          </div>
         </div>
       </section>
 
