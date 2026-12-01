@@ -42,6 +42,10 @@ import {
   parseTag,
   parseTagList,
   parseUnresolvedReferences,
+  parseWikiGeneration,
+  parseWikiPageDetail,
+  parseWikiPageSummaryList,
+  parseWikiPageVersionList,
   serializeScope,
   type AdminLogPage,
   type ChunkDetail,
@@ -76,6 +80,10 @@ import {
   type ReadingPage,
   type Tag,
   type UnresolvedReferences,
+  type WikiGeneration,
+  type WikiPageDetail,
+  type WikiPageSummary,
+  type WikiPageVersion,
 } from './types';
 
 function noop(): void {}
@@ -613,4 +621,56 @@ export function getAdminLogs(filter: AdminLogFilterInput): Promise<AdminLogPage>
 
 export function getDocumentIngest(docId: string): Promise<IngestProgress> {
   return request(`/api/v1/documents/${encodeURIComponent(docId)}/ingest`, parseIngestProgress);
+}
+
+export function startWikiGeneration(kbId: string): Promise<WikiGeneration> {
+  return request(`/api/v1/kbs/${encodeURIComponent(kbId)}/wiki/generations`, parseWikiGeneration, {
+    method: 'POST',
+  });
+}
+
+export function getWikiGeneration(kbId: string, genId: string): Promise<WikiGeneration> {
+  return request(
+    `/api/v1/kbs/${encodeURIComponent(kbId)}/wiki/generations/${encodeURIComponent(genId)}`,
+    parseWikiGeneration,
+  );
+}
+
+export function listWikiPages(kbId: string): Promise<WikiPageSummary[]> {
+  return request(`/api/v1/kbs/${encodeURIComponent(kbId)}/wiki/pages`, parseWikiPageSummaryList);
+}
+
+export function getWikiPage(pageId: string): Promise<WikiPageDetail> {
+  return request(`/api/v1/wiki/pages/${encodeURIComponent(pageId)}`, parseWikiPageDetail);
+}
+
+export interface WikiUpdatePayload {
+  title: string;
+  body: string;
+  baseVersionId: string;
+  chunkIds: string[];
+}
+
+export function updateWikiPage(pageId: string, input: WikiUpdatePayload): Promise<WikiPageDetail> {
+  return request(`/api/v1/wiki/pages/${encodeURIComponent(pageId)}`, parseWikiPageDetail, {
+    method: 'PUT',
+    body: {
+      title: input.title,
+      body: input.body,
+      base_version_id: input.baseVersionId,
+      sources: input.chunkIds.map((id) => ({ chunk_id: id })),
+    },
+  });
+}
+
+export function listWikiVersions(pageId: string): Promise<WikiPageVersion[]> {
+  return request(`/api/v1/wiki/pages/${encodeURIComponent(pageId)}/versions`, parseWikiPageVersionList);
+}
+
+export function restoreWikiVersion(pageId: string, versionId: string): Promise<WikiPageDetail> {
+  return request(
+    `/api/v1/wiki/pages/${encodeURIComponent(pageId)}/versions/${encodeURIComponent(versionId)}/restore`,
+    parseWikiPageDetail,
+    { method: 'POST' },
+  );
 }

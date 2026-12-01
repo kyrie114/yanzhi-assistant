@@ -52,6 +52,12 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, role: '注册用户' },
   },
   {
+    path: '/kbs/:kbId/wiki',
+    name: 'kb-wiki',
+    component: () => import('./pages/WikiView.vue'),
+    meta: { requiresAuth: true, role: '注册用户' },
+  },
+  {
     path: '/graph',
     name: 'graph',
     component: () => import('./pages/GraphView.vue'),

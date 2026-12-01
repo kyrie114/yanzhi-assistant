@@ -472,6 +472,7 @@ onBeforeUnmount(() => {
         <RouterLink class="btn" :to="{ path: `/kbs/${kbId}/graph`, query: tagQuery(selectedTagIds) }">
           查看图谱
         </RouterLink>
+        <RouterLink class="btn" :to="`/kbs/${kbId}/wiki`">知识库 Wiki</RouterLink>
         <RouterLink class="btn" :to="`/kbs/${kbId}/settings`">知识库设置</RouterLink>
       </div>
     </div>

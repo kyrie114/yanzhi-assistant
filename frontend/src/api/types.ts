@@ -342,6 +342,70 @@ export interface IngestProgress {
   stages: IngestStage[];
 }
 
+export interface WikiSourceRef {
+  chunkId: string;
+  documentId: string;
+  pageStart: number;
+  titleSnapshot: string;
+}
+
+export interface WikiLinkRef {
+  id: string;
+  slug: string;
+  title: string;
+}
+
+export interface WikiPageSummary {
+  id: string;
+  kbId: string;
+  slug: string;
+  title: string;
+  currentVersionId: string;
+  versionNo: number;
+  sourceCount: number;
+  linkCount: number;
+  backlinkCount: number;
+  updatedAt: string;
+}
+
+export interface WikiPageDetail {
+  id: string;
+  kbId: string;
+  slug: string;
+  title: string;
+  currentVersionId: string;
+  versionNo: number;
+  body: string;
+  sources: WikiSourceRef[];
+  outgoingLinks: WikiLinkRef[];
+  backlinks: WikiLinkRef[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WikiPageVersion {
+  id: string;
+  pageId: string;
+  versionNo: number;
+  body: string;
+  sources: WikiSourceRef[];
+  origin: string;
+  createdAt: string;
+}
+
+export type WikiGenerationStatus = 'running' | 'succeeded' | 'failed';
+
+export interface WikiGeneration {
+  id: string;
+  kbId: string;
+  status: WikiGenerationStatus;
+  totalPages: number;
+  completedPages: number;
+  errorMessage: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
 export type UnknownRecord = Record<string, unknown>;
 
 export function isRecord(val: unknown): val is UnknownRecord {
@@ -1041,4 +1105,103 @@ export function parseIngestProgress(raw: unknown): IngestProgress {
     heartbeatAt: optNullableString(obj, 'heartbeat_at'),
     stages,
   };
+}
+
+function parseWikiSourceRef(raw: unknown): WikiSourceRef {
+  const rec = expectRecord(raw, 'WikiSourceRef');
+  return {
+    chunkId: reqString(rec, 'chunk_id'),
+    documentId: optString(rec, 'document_id', ''),
+    pageStart: Math.max(1, optNumber(rec, 'page_start', 1)),
+    titleSnapshot: optString(rec, 'title_snapshot', ''),
+  };
+}
+
+function parseWikiLinkRef(raw: unknown): WikiLinkRef {
+  const rec = expectRecord(raw, 'WikiLinkRef');
+  return {
+    id: reqString(rec, 'id'),
+    slug: optString(rec, 'slug', ''),
+    title: optString(rec, 'title', ''),
+  };
+}
+
+export function parseWikiGeneration(raw: unknown): WikiGeneration {
+  const obj = expectRecord(raw, 'WikiGeneration');
+  const rawStatus = optString(obj, 'status', 'running');
+  const status: WikiGenerationStatus =
+    rawStatus === 'succeeded' || rawStatus === 'failed' ? rawStatus : 'running';
+  return {
+    id: reqString(obj, 'id'),
+    kbId: optString(obj, 'kb_id', ''),
+    status,
+    totalPages: Math.max(0, optNumber(obj, 'total_pages', 0)),
+    completedPages: Math.max(0, optNumber(obj, 'completed_pages', 0)),
+    errorMessage: optNullableString(obj, 'error_message'),
+    createdAt: optString(obj, 'created_at', ''),
+    finishedAt: optNullableString(obj, 'finished_at'),
+  };
+}
+
+export function parseWikiPageSummary(raw: unknown): WikiPageSummary {
+  const obj = expectRecord(raw, 'WikiPageSummary');
+  return {
+    id: reqString(obj, 'id'),
+    kbId: optString(obj, 'kb_id', ''),
+    slug: optString(obj, 'slug', ''),
+    title: optString(obj, 'title', ''),
+    currentVersionId: optString(obj, 'current_version_id', ''),
+    versionNo: Math.max(1, optNumber(obj, 'version_no', 1)),
+    sourceCount: Math.max(0, optNumber(obj, 'source_count', 0)),
+    linkCount: Math.max(0, optNumber(obj, 'link_count', 0)),
+    backlinkCount: Math.max(0, optNumber(obj, 'backlink_count', 0)),
+    updatedAt: optString(obj, 'updated_at', ''),
+  };
+}
+
+export function parseWikiPageSummaryList(raw: unknown): WikiPageSummary[] {
+  const obj = expectRecord(raw, 'WikiPageSummaryList');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  return rawItems.map(parseWikiPageSummary);
+}
+
+export function parseWikiPageDetail(raw: unknown): WikiPageDetail {
+  const obj = expectRecord(raw, 'WikiPageDetail');
+  const rawSources = Array.isArray(obj.sources) ? obj.sources : [];
+  const rawOutgoing = Array.isArray(obj.outgoing_links) ? obj.outgoing_links : [];
+  const rawBacklinks = Array.isArray(obj.backlinks) ? obj.backlinks : [];
+  return {
+    id: reqString(obj, 'id'),
+    kbId: optString(obj, 'kb_id', ''),
+    slug: optString(obj, 'slug', ''),
+    title: optString(obj, 'title', ''),
+    currentVersionId: optString(obj, 'current_version_id', ''),
+    versionNo: Math.max(1, optNumber(obj, 'version_no', 1)),
+    body: optString(obj, 'body', ''),
+    sources: rawSources.map(parseWikiSourceRef),
+    outgoingLinks: rawOutgoing.map(parseWikiLinkRef),
+    backlinks: rawBacklinks.map(parseWikiLinkRef),
+    createdAt: optString(obj, 'created_at', ''),
+    updatedAt: optString(obj, 'updated_at', ''),
+  };
+}
+
+export function parseWikiPageVersion(raw: unknown): WikiPageVersion {
+  const obj = expectRecord(raw, 'WikiPageVersion');
+  const rawSources = Array.isArray(obj.sources) ? obj.sources : [];
+  return {
+    id: reqString(obj, 'id'),
+    pageId: optString(obj, 'page_id', ''),
+    versionNo: Math.max(1, optNumber(obj, 'version_no', 1)),
+    body: optString(obj, 'body', ''),
+    sources: rawSources.map(parseWikiSourceRef),
+    origin: optString(obj, 'origin', 'generated'),
+    createdAt: optString(obj, 'created_at', ''),
+  };
+}
+
+export function parseWikiPageVersionList(raw: unknown): WikiPageVersion[] {
+  const obj = expectRecord(raw, 'WikiPageVersionList');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  return rawItems.map(parseWikiPageVersion);
 }
