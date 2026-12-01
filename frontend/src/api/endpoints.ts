@@ -14,6 +14,8 @@ import {
   parseCitationExportResult,
   parseDoc,
   parseDocPage,
+  parseDocumentNote,
+  parseDocumentNoteResponse,
   parseGraphEdgeDetail,
   parseGraphExtraction,
   parseGraphNodeDetail,
@@ -25,6 +27,8 @@ import {
   parseLoginResult,
   parseModelConfig,
   parseModelConfigList,
+  parseNoteDraft,
+  parseNoteVersionList,
   parseProbeResult,
   parsePublicUser,
   parseQASession,
@@ -40,6 +44,7 @@ import {
   type CitationExportResult,
   type CitationStyle,
   type Doc,
+  type DocumentNote,
   type GBTVersion,
   type GraphEdgeDetail,
   type GraphExtraction,
@@ -52,6 +57,9 @@ import {
   type LoginResult,
   type ModelConfig,
   type ModelKind,
+  type NoteDraft,
+  type NoteSection,
+  type NoteVersion,
   type PageResult,
   type ProbeResult,
   type PublicUser,
@@ -332,6 +340,36 @@ export function listChunkRevisions(docId: string, chunkId: string): Promise<Chun
     `/api/v1/documents/${encodeURIComponent(docId)}/chunks/${encodeURIComponent(chunkId)}/revisions`,
     parseChunkRevisionList,
   );
+}
+
+export function getDocumentNote(docId: string): Promise<DocumentNote | null> {
+  return request(`/api/v1/documents/${encodeURIComponent(docId)}/notes`, parseDocumentNoteResponse);
+}
+
+export function generateNoteDraft(docId: string): Promise<NoteDraft> {
+  return request(`/api/v1/documents/${encodeURIComponent(docId)}/notes/drafts`, parseNoteDraft, {
+    method: 'POST',
+  });
+}
+
+export function saveDocumentNote(docId: string, sections: NoteSection[]): Promise<DocumentNote> {
+  const payload = sections.map((sec) => ({
+    key: sec.key,
+    title: sec.title,
+    content: sec.content,
+    citations: sec.citations.map((c) => ({
+      chunk_id: c.chunkId,
+      page_start: c.pageStart,
+    })),
+  }));
+  return request(`/api/v1/documents/${encodeURIComponent(docId)}/notes`, parseDocumentNote, {
+    method: 'POST',
+    body: { sections: payload },
+  });
+}
+
+export function listNoteVersions(noteId: string): Promise<NoteVersion[]> {
+  return request(`/api/v1/notes/${encodeURIComponent(noteId)}/versions`, parseNoteVersionList);
 }
 
 export function getGraph(scope: GraphScope): Promise<GraphView> {

@@ -99,6 +99,43 @@ export interface ChunkRevision {
   createdAt: string;
 }
 
+export interface NoteCitation {
+  chunkId: string;
+  pageStart: number;
+}
+
+export interface NoteSection {
+  key: string;
+  title: string;
+  content: string;
+  citations: NoteCitation[];
+}
+
+export interface NoteDraft {
+  documentId: string;
+  title: string;
+  sections: NoteSection[];
+  segmented: boolean;
+}
+
+export interface DocumentNote {
+  id: string;
+  documentId: string;
+  currentVersionId: string;
+  versionNo: number;
+  sections: NoteSection[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NoteVersion {
+  id: string;
+  noteId: string;
+  versionNo: number;
+  sections: NoteSection[];
+  createdAt: string;
+}
+
 export interface CitationMissing {
   documentId: string;
   title: string;
@@ -762,6 +799,76 @@ export function parseChunkRevisionList(raw: unknown): ChunkRevision[] {
   const obj = expectRecord(raw, 'ChunkRevisionList');
   const rawItems = Array.isArray(obj.items) ? obj.items : [];
   return rawItems.map(parseChunkRevision);
+}
+
+export function parseNoteCitation(raw: unknown): NoteCitation {
+  const obj = expectRecord(raw, 'NoteCitation');
+  return {
+    chunkId: reqString(obj, 'chunk_id'),
+    pageStart: Math.max(1, optNumber(obj, 'page_start', 1)),
+  };
+}
+
+export function parseNoteSection(raw: unknown): NoteSection {
+  const obj = expectRecord(raw, 'NoteSection');
+  const rawCites = Array.isArray(obj.citations) ? obj.citations : [];
+  return {
+    key: reqString(obj, 'key'),
+    title: optString(obj, 'title', ''),
+    content: optString(obj, 'content', ''),
+    citations: rawCites.map(parseNoteCitation),
+  };
+}
+
+export function parseNoteDraft(raw: unknown): NoteDraft {
+  const obj = expectRecord(raw, 'NoteDraft');
+  const rawSections = Array.isArray(obj.sections) ? obj.sections : [];
+  return {
+    documentId: optString(obj, 'document_id', ''),
+    title: optString(obj, 'title', ''),
+    sections: rawSections.map(parseNoteSection),
+    segmented: Boolean(obj.segmented),
+  };
+}
+
+export function parseDocumentNote(raw: unknown): DocumentNote {
+  const obj = expectRecord(raw, 'DocumentNote');
+  const rawSections = Array.isArray(obj.sections) ? obj.sections : [];
+  return {
+    id: reqString(obj, 'id'),
+    documentId: optString(obj, 'document_id', ''),
+    currentVersionId: optString(obj, 'current_version_id', ''),
+    versionNo: Math.max(1, optNumber(obj, 'version_no', 1)),
+    sections: rawSections.map(parseNoteSection),
+    createdAt: optString(obj, 'created_at', ''),
+    updatedAt: optString(obj, 'updated_at', ''),
+  };
+}
+
+export function parseDocumentNoteResponse(raw: unknown): DocumentNote | null {
+  const obj = expectRecord(raw, 'DocumentNoteResponse');
+  if (obj.note === null || obj.note === undefined) {
+    return null;
+  }
+  return parseDocumentNote(obj.note);
+}
+
+export function parseNoteVersion(raw: unknown): NoteVersion {
+  const obj = expectRecord(raw, 'NoteVersion');
+  const rawSections = Array.isArray(obj.sections) ? obj.sections : [];
+  return {
+    id: reqString(obj, 'id'),
+    noteId: optString(obj, 'note_id', ''),
+    versionNo: Math.max(1, optNumber(obj, 'version_no', 1)),
+    sections: rawSections.map(parseNoteSection),
+    createdAt: optString(obj, 'created_at', ''),
+  };
+}
+
+export function parseNoteVersionList(raw: unknown): NoteVersion[] {
+  const obj = expectRecord(raw, 'NoteVersionList');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  return rawItems.map(parseNoteVersion);
 }
 
 export function parseCitationExportResult(raw: unknown): CitationExportResult {
