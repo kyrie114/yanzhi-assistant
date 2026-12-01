@@ -50,6 +50,7 @@ type handler struct {
 	qa            QABackend
 	reading       ReadingBackend
 	chunks        ChunkBackend
+	notes         NoteBackend
 	citations     CitationBackend
 	graphs        GraphBrowse
 	graphRetry    GraphRetry

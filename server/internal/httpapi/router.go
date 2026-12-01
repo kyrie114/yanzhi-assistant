@@ -29,6 +29,9 @@ func (h *handler) registerDomainRoutes(mux *http.ServeMux) {
 	if h.chunks != nil {
 		h.registerChunkRoutes(mux)
 	}
+	if h.notes != nil {
+		h.registerNoteRoutes(mux)
+	}
 	if h.citations != nil {
 		h.registerCitationRoutes(mux)
 	}

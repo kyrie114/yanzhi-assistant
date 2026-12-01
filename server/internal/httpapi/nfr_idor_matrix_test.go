@@ -17,6 +17,7 @@ import (
 	"yanzhi/server/internal/citation"
 	"yanzhi/server/internal/graph"
 	"yanzhi/server/internal/knowledge"
+	"yanzhi/server/internal/notes"
 	"yanzhi/server/internal/platform/clock"
 	"yanzhi/server/internal/provider"
 	"yanzhi/server/internal/qa"
@@ -80,6 +81,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 	readingMem := reading.NewMemoryStore(kbStore)
 	readingSvc := reading.NewService(readingMem, gw)
 	chunkSvc := chunks.NewService(chunks.NewMemoryStore(kbStore, graphMem, readingMem), gw)
+	noteSvc := notes.NewService(notes.NewMemoryStore(kbStore), gw)
 	citationSvc := citation.NewService(citation.NewMemoryStore(kbStore))
 	docRetry := &nfrFakeDocRetry{}
 	sugFake := &nfrFakeSuggest{}
@@ -89,6 +91,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		WithQA(qaSvc),
 		WithReading(readingSvc),
 		WithChunks(chunkSvc),
+		WithNotes(noteSvc),
 		WithCitations(citationSvc),
 		WithGraph(nfrFakeGraph{}),
 		WithGraphRetry(fakeRetry{}),
@@ -190,6 +193,10 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		{"patch_chunk", http.MethodPatch, "/api/v1/documents/" + upA.Doc.ID + "/chunks/" + chunkA, map[string]any{"text": "hack"}},
 		{"list_chunk_revisions", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/chunks/" + chunkA + "/revisions", nil},
 		{"export_citations", http.MethodPost, "/api/v1/citations/exports", map[string]any{"document_ids": []string{upA.Doc.ID}, "style": "bibtex"}},
+		{"draft_notes", http.MethodPost, "/api/v1/documents/" + upA.Doc.ID + "/notes/drafts", nil},
+		{"save_notes", http.MethodPost, "/api/v1/documents/" + upA.Doc.ID + "/notes", map[string]any{"sections": []any{}}},
+		{"get_notes", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/notes", nil},
+		{"list_note_versions", http.MethodGet, "/api/v1/notes/00000000-0000-4000-8000-000000000001/versions", nil},
 		{"get_reading_page", http.MethodGet, "/api/v1/documents/" + upA.Doc.ID + "/pages/1", nil},
 		{"translate_reading_page", http.MethodPost, "/api/v1/documents/" + upA.Doc.ID + "/pages/1/translation", nil},
 		{"patch_tag", http.MethodPatch, "/api/v1/tags/" + tagA.ID, map[string]any{"name": "hack"}},
