@@ -594,3 +594,33 @@ func (m *MemoryStore) NoteDocChunks(owner, docID string) ([]MemoryChunkItem, err
 	})
 	return out, nil
 }
+
+// OwnsKB 判定指定知识库是否存在且归属于 owner，供内存 FAQ 存储做归属隔离校验。
+func (m *MemoryStore) OwnsKB(owner, kbID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	kb, ok := m.kbs[kbID]
+	return ok && kb.OwnerID == owner
+}
+
+// DocKBIDs 返回属于 owner 的资料列表所关联的去重知识库 ID 集合。
+func (m *MemoryStore) DocKBIDs(owner string, docIDs []string) []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	for _, did := range docIDs {
+		doc, ok := m.docs[did]
+		if !ok || doc.OwnerID != owner {
+			continue
+		}
+		if _, dup := seen[doc.KBID]; dup {
+			continue
+		}
+		seen[doc.KBID] = struct{}{}
+		out = append(out, doc.KBID)
+	}
+	return out
+}
