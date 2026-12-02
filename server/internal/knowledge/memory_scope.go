@@ -711,3 +711,72 @@ func (m *MemoryStore) LookupOwnedKBChunks(owner, kbID string, chunkIDs []string)
 	}
 	return out, nil
 }
+
+// ScopedReadyDocs 返回属于 owner 且位于 allowedDocIDs 中的已就绪文档摘要列表，供深度查阅 list_documents 使用。
+func (m *MemoryStore) ScopedReadyDocs(owner string, allowedDocIDs []string) []Doc {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	allow := make(map[string]struct{}, len(allowedDocIDs))
+	for _, id := range allowedDocIDs {
+		allow[id] = struct{}{}
+	}
+	var out []Doc
+	for _, doc := range m.docs {
+		if doc.OwnerID != owner || doc.Status != "ready" {
+			continue
+		}
+		if _, ok := allow[doc.ID]; !ok {
+			continue
+		}
+		out = append(out, m.toDoc(doc, false))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	if out == nil {
+		return []Doc{}
+	}
+	return out
+}
+
+// ReadDocChunks 返回属于 owner 且已就绪的单个文档切块快照列表（按段落顺序），供深度查阅 read_chunks 使用。
+func (m *MemoryStore) ReadDocChunks(owner, docID string, limit int) []MemoryChunkSnapshot {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	doc, ok := m.docs[docID]
+	if !ok || doc.OwnerID != owner || doc.Status != "ready" {
+		return nil
+	}
+	raw := make([]chunkRecord, 0, len(m.docChunks[docID]))
+	for _, cid := range m.docChunks[docID] {
+		if ch, exists := m.chunks[cid]; exists {
+			raw = append(raw, ch)
+		}
+	}
+	sort.Slice(raw, func(i, j int) bool {
+		if raw[i].ParagraphIndex != raw[j].ParagraphIndex {
+			return raw[i].ParagraphIndex < raw[j].ParagraphIndex
+		}
+		return raw[i].ID < raw[j].ID
+	})
+	if limit > 0 && len(raw) > limit {
+		raw = raw[:limit]
+	}
+	out := make([]MemoryChunkSnapshot, 0, len(raw))
+	for _, ch := range raw {
+		out = append(out, MemoryChunkSnapshot{
+			ChunkID:        ch.ID,
+			DocumentID:     doc.ID,
+			Title:          doc.Title,
+			PageStart:      ch.PageStart,
+			ParagraphIndex: ch.ParagraphIndex,
+			Text:           ch.Text,
+		})
+	}
+	return out
+}

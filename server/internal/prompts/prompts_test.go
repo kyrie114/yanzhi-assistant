@@ -64,3 +64,26 @@ func TestWikiPagePromptRendersSafely(t *testing.T) {
 		t.Fatal("expected WikiPage placeholders to render")
 	}
 }
+
+func TestResearchPromptsRenderSafely(t *testing.T) {
+	if ResearchPlan == "" || ResearchAnswer == "" {
+		t.Fatal("ResearchPlan and ResearchAnswer must not be empty")
+	}
+	plan := Render(ResearchPlan, map[string]string{
+		"step_pos":   "1",
+		"step_limit": "8",
+		"question":   "比较实验设置 {a}",
+		"history":    "[]",
+	})
+	if plan == ResearchPlan {
+		t.Fatal("expected ResearchPlan placeholders to render")
+	}
+	ans := Render(ResearchAnswer, map[string]string{
+		"limit_note": "请整理回答。",
+		"question":   "比较实验设置",
+		"evidence":   "[[c1]] {raw}",
+	})
+	if ans == ResearchAnswer {
+		t.Fatal("expected ResearchAnswer placeholders to render")
+	}
+}

@@ -37,7 +37,7 @@ func (s PGStore) QueryLogs(ctx context.Context, q LogQuery) (LogPage, error) {
 	case TypeGraph:
 		return s.queryJobLogs(ctx, q, []string{"graph_extract"})
 	case TypeResearch:
-		return s.queryJobLogs(ctx, q, []string{"research"})
+		return s.queryResearchLogs(ctx, q)
 	default:
 		return LogPage{}, apperr.WithDetails("VALIDATION_ERROR", "日志类型不合法", map[string]any{"field": "type"})
 	}
@@ -198,6 +198,78 @@ func (s PGStore) queryJobLogs(ctx context.Context, q LogQuery, kinds []string) (
 			Attempt:   &att,
 			Summary:   fmt.Sprintf("%s target=%s attempt=%d -> %s", kind, targetID, attempt, status),
 			CreatedAt: formatTime(createdAt),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return LogPage{}, err
+	}
+	return LogPage{Items: items, Total: total, Page: q.Page, PageSize: PageSize}, nil
+}
+
+func (s PGStore) queryResearchLogs(ctx context.Context, q LogQuery) (LogPage, error) {
+	var conds []string
+	var args []any
+	next := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	if q.UserID != "" {
+		conds = append(conds, fmt.Sprintf("t.owner_id::text = %s", next(q.UserID)))
+	}
+	if q.From != nil {
+		conds = append(conds, fmt.Sprintf("s.started_at >= %s", next(*q.From)))
+	}
+	if q.To != nil {
+		conds = append(conds, fmt.Sprintf("s.started_at <= %s", next(*q.To)))
+	}
+	where := joinWhere(conds)
+
+	var total int
+	if err := s.Pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM research_steps s
+		JOIN research_tasks t ON t.id = s.task_id `+where, args...).Scan(&total); err != nil {
+		return LogPage{}, err
+	}
+
+	limitArg := len(args) + 1
+	offsetArg := len(args) + 2
+	queryArgs := append(args, PageSize, (q.Page-1)*PageSize)
+	rows, err := s.Pool.Query(ctx, fmt.Sprintf(`
+		SELECT s.id::text, s.action, t.owner_id::text, t.id::text, COALESCE(t.request_id::text, ''),
+		       s.position, s.status, s.started_at, COALESCE(s.elapsed_ms, 0)
+		FROM research_steps s
+		JOIN research_tasks t ON t.id = s.task_id
+		%s
+		ORDER BY s.started_at DESC, s.id DESC
+		LIMIT $%d OFFSET $%d`, where, limitArg, offsetArg), queryArgs...)
+	if err != nil {
+		return LogPage{}, err
+	}
+	defer rows.Close()
+
+	items := make([]LogItem, 0)
+	for rows.Next() {
+		var id, action, userID, taskID, reqID, status string
+		var pos, elapsedMS int
+		var startedAt time.Time
+		if err := rows.Scan(&id, &action, &userID, &taskID, &reqID, &pos, &status, &startedAt, &elapsedMS); err != nil {
+			return LogPage{}, err
+		}
+		att := pos
+		el := elapsedMS
+		items = append(items, LogItem{
+			ID:        id,
+			Type:      TypeResearch,
+			RequestID: reqID,
+			UserID:    userID,
+			Kind:      action,
+			TargetID:  taskID,
+			Status:    status,
+			Attempt:   &att,
+			ElapsedMS: &el,
+			Summary:   fmt.Sprintf("step=%d %s task=%s -> %s (%dms)", pos, action, taskID, status, elapsedMS),
+			CreatedAt: formatTime(startedAt),
 		})
 	}
 	if err := rows.Err(); err != nil {
