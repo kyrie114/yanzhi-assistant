@@ -42,6 +42,7 @@ import (
 	"yanzhi/server/internal/provider"
 	"yanzhi/server/internal/qa"
 	"yanzhi/server/internal/reading"
+	"yanzhi/server/internal/research"
 	"yanzhi/server/internal/retrieval"
 	"yanzhi/server/internal/suggest"
 	"yanzhi/server/internal/wiki"
@@ -141,6 +142,15 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	obsMem := observe.NewMemoryStore(kbStore, gw)
 	obsSvc := observe.NewService(obsMem)
 	wikiSvc := wiki.NewService(wiki.NewMemoryStore(kbStore), gw)
+	researchSvc := research.NewService(
+		appCtx,
+		research.NewMemoryStore(),
+		kbStore,
+		gw,
+		ret,
+		research.WithDocTool(research.MemoryDocTool{KB: kbStore}),
+		research.WithWikiTool(wikiSvc),
+	)
 
 	logger := applog.New(os.Stdout)
 	handler := httpapi.NewHandler(svc,
@@ -153,6 +163,7 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 		httpapi.WithCitations(citationSvc),
 		httpapi.WithObserve(obsSvc),
 		httpapi.WithWiki(wikiSvc),
+		httpapi.WithResearch(researchSvc),
 		httpapi.WithLogger(logger),
 		httpapi.WithRequestLogSink(obsMem),
 		httpapi.WithEmailRestriction(cfg.restrictEmail),
@@ -302,6 +313,16 @@ func serveDatabase() error {
 	citationSvc := citation.NewService(citation.NewPGStore(pool))
 	obsSvc := observe.NewService(observe.NewPGStore(pool))
 	wikiSvc := wiki.NewService(wiki.NewPGStore(pool), gw)
+	researchSvc := research.NewService(
+		ctx,
+		research.NewPGStore(pool),
+		library,
+		gw,
+		ret,
+		research.WithDocTool(research.PGDocTool{Pool: pool}),
+		research.WithGraphTool(graphSvc),
+		research.WithWikiTool(wikiSvc),
+	)
 
 	listener, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
@@ -321,6 +342,7 @@ func serveDatabase() error {
 			httpapi.WithCitations(citationSvc),
 			httpapi.WithObserve(obsSvc),
 			httpapi.WithWiki(wikiSvc),
+			httpapi.WithResearch(researchSvc),
 			httpapi.WithGraph(graphSvc),
 			httpapi.WithSuggestions(httpapi.NewLiveSuggestions(suggestMemory(models, aiClient, pool, logger, cfg.DocTimeout), library)),
 			httpapi.WithLogger(logger),

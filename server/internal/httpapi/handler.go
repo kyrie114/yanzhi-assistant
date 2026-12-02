@@ -60,6 +60,7 @@ type handler struct {
 	citations     CitationBackend
 	observe       ObserveBackend
 	wiki          WikiBackend
+	research      ResearchBackend
 	graphs        GraphBrowse
 	graphRetry    GraphRetry
 	docRetry      DocumentRetry

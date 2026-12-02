@@ -24,6 +24,7 @@ import (
 	"yanzhi/server/internal/provider"
 	"yanzhi/server/internal/qa"
 	"yanzhi/server/internal/reading"
+	"yanzhi/server/internal/research"
 	"yanzhi/server/internal/retrieval"
 	"yanzhi/server/internal/suggest"
 	"yanzhi/server/internal/wiki"
@@ -89,6 +90,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 	citationSvc := citation.NewService(citation.NewMemoryStore(kbStore))
 	obsSvc := observe.NewService(observe.NewMemoryStore(kbStore, gw))
 	wikiSvc := wiki.NewService(wiki.NewMemoryStore(kbStore), gw)
+	researchSvc := research.NewService(context.Background(), research.NewMemoryStore(), kbStore, gw, ret, research.WithDocTool(research.MemoryDocTool{KB: kbStore}))
 	docRetry := &nfrFakeDocRetry{}
 	sugFake := &nfrFakeSuggest{}
 
@@ -102,6 +104,7 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		WithCitations(citationSvc),
 		WithObserve(obsSvc),
 		WithWiki(wikiSvc),
+		WithResearch(researchSvc),
 		WithGraph(nfrFakeGraph{}),
 		WithGraphRetry(fakeRetry{}),
 		WithDocumentRetry(docRetry),
@@ -228,6 +231,10 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		{"start_turn", http.MethodPost, "/api/v1/qa/sessions/" + sessA.ID + "/turns", map[string]any{"question": "hi", "scope": map[string]any{"type": "all"}}},
 		{"stop_session", http.MethodPost, "/api/v1/qa/sessions/" + sessA.ID + "/stop", nil},
 		{"resume_stream", http.MethodGet, "/api/v1/qa/sessions/" + sessA.ID + "/turns/turn-1/stream", nil},
+		{"start_research_task", http.MethodPost, "/api/v1/research-tasks", map[string]any{"question": "hi", "scope": map[string]any{"type": "kb", "kb_id": kbA.ID}}},
+		{"get_research_task", http.MethodGet, "/api/v1/research-tasks/00000000-0000-4000-8000-000000000006", nil},
+		{"stream_research_task", http.MethodGet, "/api/v1/research-tasks/00000000-0000-4000-8000-000000000006/events", nil},
+		{"stop_research_task", http.MethodPost, "/api/v1/research-tasks/00000000-0000-4000-8000-000000000006/stop", nil},
 	}
 
 	for _, actor := range []struct {

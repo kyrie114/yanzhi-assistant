@@ -44,6 +44,9 @@ func (h *handler) registerDomainRoutes(mux *http.ServeMux) {
 	if h.wiki != nil {
 		h.registerWikiRoutes(mux)
 	}
+	if h.research != nil {
+		h.registerResearchRoutes(mux)
+	}
 	if h.graphs != nil && h.graphRetry != nil {
 		h.registerGraphRoutes(mux)
 	}
