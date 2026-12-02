@@ -406,6 +406,54 @@ export interface WikiGeneration {
   finishedAt: string | null;
 }
 
+export type ResearchStatus = 'running' | 'stopped' | 'failed' | 'completed';
+
+export interface ResearchStepRef {
+  alias: string;
+  chunkId: string;
+  documentId: string;
+  pageId: string;
+  title: string;
+  pageStart: number;
+  kind: string;
+}
+
+export interface ResearchStep {
+  id: string;
+  taskId: string;
+  position: number;
+  action: string;
+  actionLabel: string;
+  paramsSummary: Record<string, unknown>;
+  resultRefs: ResearchStepRef[];
+  status: string;
+  startedAt: string;
+  elapsedMs: number | null;
+}
+
+export interface ResearchCitation {
+  id: string;
+  chunkId: string;
+  documentId: string;
+  titleSnapshot: string;
+  pageStart: number;
+  label: string;
+}
+
+export interface ResearchTask {
+  id: string;
+  question: string;
+  status: ResearchStatus;
+  statusLabel: string;
+  stepLimit: number;
+  failedStep: number | null;
+  answer: string;
+  citations: ResearchCitation[];
+  steps: ResearchStep[];
+  createdAt: string;
+  finishedAt: string | null;
+}
+
 export type UnknownRecord = Record<string, unknown>;
 
 export function isRecord(val: unknown): val is UnknownRecord {
@@ -1204,4 +1252,79 @@ export function parseWikiPageVersionList(raw: unknown): WikiPageVersion[] {
   const obj = expectRecord(raw, 'WikiPageVersionList');
   const rawItems = Array.isArray(obj.items) ? obj.items : [];
   return rawItems.map(parseWikiPageVersion);
+}
+
+function parseResearchStepRef(raw: unknown): ResearchStepRef {
+  const rec = expectRecord(raw, 'ResearchStepRef');
+  return {
+    alias: optString(rec, 'alias', ''),
+    chunkId: optString(rec, 'chunk_id', ''),
+    documentId: optString(rec, 'document_id', ''),
+    pageId: optString(rec, 'page_id', ''),
+    title: optString(rec, 'title', ''),
+    pageStart: optNumber(rec, 'page_start', 0),
+    kind: optString(rec, 'kind', 'chunk'),
+  };
+}
+
+export function parseResearchStep(raw: unknown): ResearchStep {
+  const obj = expectRecord(raw, 'ResearchStep');
+  const rawRefs = Array.isArray(obj.result_refs) ? obj.result_refs : [];
+  const params = isRecord(obj.params_summary) ? obj.params_summary : {};
+  return {
+    id: reqString(obj, 'id'),
+    taskId: optString(obj, 'task_id', ''),
+    position: Math.max(1, optNumber(obj, 'position', 1)),
+    action: optString(obj, 'action', ''),
+    actionLabel: optString(obj, 'action_label', ''),
+    paramsSummary: params,
+    resultRefs: rawRefs.map(parseResearchStepRef),
+    status: optString(obj, 'status', 'running'),
+    startedAt: optString(obj, 'started_at', ''),
+    elapsedMs: optNullableNumber(obj, 'elapsed_ms'),
+  };
+}
+
+export function parseResearchCitation(raw: unknown): ResearchCitation {
+  const rec = expectRecord(raw, 'ResearchCitation');
+  return {
+    id: optString(rec, 'id', ''),
+    chunkId: optString(rec, 'chunk_id', ''),
+    documentId: optString(rec, 'document_id', ''),
+    titleSnapshot: optString(rec, 'title_snapshot', ''),
+    pageStart: Math.max(1, optNumber(rec, 'page_start', 1)),
+    label: optString(rec, 'label', ''),
+  };
+}
+
+function parseResearchStatus(val: unknown): ResearchStatus {
+  if (val === 'running' || val === 'stopped' || val === 'failed' || val === 'completed') {
+    return val;
+  }
+  return 'running';
+}
+
+export function parseResearchTask(raw: unknown): ResearchTask {
+  const obj = expectRecord(raw, 'ResearchTask');
+  const rawSteps = Array.isArray(obj.steps) ? obj.steps : [];
+  const rawCits = Array.isArray(obj.citations) ? obj.citations : [];
+  return {
+    id: reqString(obj, 'id'),
+    question: optString(obj, 'question', ''),
+    status: parseResearchStatus(obj.status),
+    statusLabel: optString(obj, 'status_label', ''),
+    stepLimit: Math.max(1, optNumber(obj, 'step_limit', 8)),
+    failedStep: optNullableNumber(obj, 'failed_step'),
+    answer: optString(obj, 'answer', ''),
+    citations: rawCits.map(parseResearchCitation),
+    steps: rawSteps.map(parseResearchStep),
+    createdAt: optString(obj, 'created_at', ''),
+    finishedAt: optNullableString(obj, 'finished_at'),
+  };
+}
+
+export function parseResearchTaskList(raw: unknown): ResearchTask[] {
+  const obj = expectRecord(raw, 'ResearchTaskList');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  return rawItems.map(parseResearchTask);
 }

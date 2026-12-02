@@ -88,6 +88,12 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, role: '注册用户' },
   },
   {
+    path: '/research',
+    name: 'research',
+    component: () => import('./pages/ResearchView.vue'),
+    meta: { requiresAuth: true, role: '注册用户' },
+  },
+  {
     path: '/settings',
     name: 'settings',
     component: () => import('./pages/SettingsView.vue'),

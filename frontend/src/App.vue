@@ -44,6 +44,7 @@ async function onLogout(): Promise<void> {
           <template v-else>
             <RouterLink class="nav-link" to="/kbs">知识库</RouterLink>
             <RouterLink class="nav-link" to="/qa">问答</RouterLink>
+            <RouterLink class="nav-link" to="/research">深度查阅</RouterLink>
           </template>
           <RouterLink class="nav-link" to="/settings">设置</RouterLink>
         </nav>

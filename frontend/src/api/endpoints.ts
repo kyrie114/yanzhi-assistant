@@ -39,6 +39,8 @@ import {
   parseQASession,
   parseQASessionPage,
   parseReadingPage,
+  parseResearchTask,
+  parseResearchTaskList,
   parseTag,
   parseTagList,
   parseUnresolvedReferences,
@@ -78,6 +80,7 @@ import {
   type QAScope,
   type QASession,
   type ReadingPage,
+  type ResearchTask,
   type Tag,
   type UnresolvedReferences,
   type WikiGeneration,
@@ -673,4 +676,35 @@ export function restoreWikiVersion(pageId: string, versionId: string): Promise<W
     parseWikiPageDetail,
     { method: 'POST' },
   );
+}
+
+export function createResearchTask(input: { question: string; scope: QAScope }): Promise<ResearchTask> {
+  return request('/api/v1/research-tasks', parseResearchTask, {
+    method: 'POST',
+    body: {
+      question: input.question,
+      scope: serializeScope(input.scope),
+    },
+  });
+}
+
+export function listResearchTasks(): Promise<ResearchTask[]> {
+  return request('/api/v1/research-tasks', parseResearchTaskList);
+}
+
+export function getResearchTask(taskId: string): Promise<ResearchTask> {
+  return request(`/api/v1/research-tasks/${encodeURIComponent(taskId)}`, parseResearchTask);
+}
+
+export function openResearchEvents(taskId: string, signal?: AbortSignal): Promise<SSEConnection> {
+  return openSSE(`/api/v1/research-tasks/${encodeURIComponent(taskId)}/events`, {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function stopResearchTask(taskId: string): Promise<void> {
+  return request(`/api/v1/research-tasks/${encodeURIComponent(taskId)}/stop`, noop, {
+    method: 'POST',
+  });
 }
