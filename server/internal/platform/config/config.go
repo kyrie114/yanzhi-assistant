@@ -34,9 +34,11 @@ type Config struct {
 	IngestWorkers  int
 	GraphWorkers   int
 	EmbedBatch     int
-	ModelTimeout   time.Duration
-	DocTimeout     time.Duration
-	CORSOrigin     string
+	ModelTimeout      time.Duration
+	DocTimeout        time.Duration
+	CORSOrigin        string
+	WebSearchEndpoint string
+	WebSearchAPIKey   string
 }
 
 func Load() (Config, error) {
@@ -63,9 +65,11 @@ func Load() (Config, error) {
 		IngestWorkers:  envInt("INGEST_WORKERS", 2),
 		GraphWorkers:   envInt("GRAPH_WORKERS", 2),
 		EmbedBatch:     envInt("EMBED_BATCH_SIZE", 16),
-		ModelTimeout:   time.Duration(envInt("MODEL_TIMEOUT_SECONDS", 60)) * time.Second,
-		DocTimeout:     time.Duration(envInt("DOCREADER_TIMEOUT_SECONDS", 120)) * time.Second,
-		CORSOrigin:     env("CORS_ORIGIN", "http://localhost:5173"),
+		ModelTimeout:      time.Duration(envInt("MODEL_TIMEOUT_SECONDS", 60)) * time.Second,
+		DocTimeout:        time.Duration(envInt("DOCREADER_TIMEOUT_SECONDS", 120)) * time.Second,
+		CORSOrigin:        env("CORS_ORIGIN", "http://localhost:5173"),
+		WebSearchEndpoint: os.Getenv("WEB_SEARCH_ENDPOINT"),
+		WebSearchAPIKey:   os.Getenv("WEB_SEARCH_API_KEY"),
 	}
 	secret := os.Getenv("JWT_SECRET")
 	if secret == "" {

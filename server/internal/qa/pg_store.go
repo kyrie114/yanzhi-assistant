@@ -108,7 +108,7 @@ func (s *PGStore) GetSession(ctx context.Context, owner, id string) (Session, er
 	item.UpdatedAt = clock.Format(updated)
 
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id::text, question, answer, answer_kind, rewritten, reranked, created_at
+		SELECT id::text, question, answer, answer_kind, rewritten, reranked, web_search, created_at
 		FROM qa_turns WHERE session_id = $1 ORDER BY created_at, id`, sessUUID)
 	if err != nil {
 		return Session{}, err
@@ -118,7 +118,7 @@ func (s *PGStore) GetSession(ctx context.Context, owner, id string) (Session, er
 	for rows.Next() {
 		var t Turn
 		var tCreated time.Time
-		if err := rows.Scan(&t.ID, &t.Question, &t.Answer, &t.AnswerKind, &t.Rewritten, &t.Reranked, &tCreated); err != nil {
+		if err := rows.Scan(&t.ID, &t.Question, &t.Answer, &t.AnswerKind, &t.Rewritten, &t.Reranked, &t.WebSearch, &tCreated); err != nil {
 			return Session{}, err
 		}
 		t.CreatedAt = clock.Format(tCreated)
@@ -128,33 +128,42 @@ func (s *PGStore) GetSession(ctx context.Context, owner, id string) (Session, er
 		return Session{}, err
 	}
 	for i := range item.Turns {
-		cites, err := s.turnCitations(ctx, item.Turns[i].ID)
+		cites, ext, err := s.turnCitations(ctx, item.Turns[i].ID)
 		if err != nil {
 			return Session{}, err
 		}
 		item.Turns[i].Citations = cites
+		item.Turns[i].ExternalSources = ext
 	}
 	return item, nil
 }
 
-func (s *PGStore) turnCitations(ctx context.Context, turnID string) ([]Citation, error) {
+func (s *PGStore) turnCitations(ctx context.Context, turnID string) ([]Citation, []ExternalSource, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT qc.chunk_id::text, c.id::text, d.id::text, qc.label, qc.origin, qc.graph_supplement
+		SELECT qc.chunk_id::text, c.id::text, d.id::text, qc.label, qc.origin, qc.graph_supplement, qc.external_url
 		FROM qa_citations qc
 		LEFT JOIN chunks c ON c.id = qc.chunk_id
 		LEFT JOIN documents d ON d.id = qc.document_id
 		WHERE qc.turn_id = $1
 		ORDER BY qc.id`, db.MustUUID(turnID))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	out := []Citation{}
+	ext := []ExternalSource{}
 	for rows.Next() {
 		var c Citation
-		var storedChunkID, liveChunkID, liveDocID pgtype.Text
-		if err := rows.Scan(&storedChunkID, &liveChunkID, &liveDocID, &c.Label, &c.Origin, &c.GraphSupplement); err != nil {
-			return nil, err
+		var storedChunkID, liveChunkID, liveDocID, extURL pgtype.Text
+		if err := rows.Scan(&storedChunkID, &liveChunkID, &liveDocID, &c.Label, &c.Origin, &c.GraphSupplement, &extURL); err != nil {
+			return nil, nil, err
+		}
+		if c.Origin == "web" {
+			ext = append(ext, ExternalSource{
+				Title: c.Label,
+				URL:   extURL.String,
+			})
+			continue
 		}
 		if c.Origin == "kb" && (!storedChunkID.Valid || !liveChunkID.Valid || !liveDocID.Valid) {
 			c.ChunkID = nil
@@ -172,7 +181,7 @@ func (s *PGStore) turnCitations(ctx context.Context, turnID string) ([]Citation,
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, ext, rows.Err()
 }
 
 func (s *PGStore) EnsureSessionOwner(ctx context.Context, owner, id string) (string, error) {
@@ -287,11 +296,11 @@ func (s *PGStore) SaveTurn(ctx context.Context, currentTitle string, turn Persis
 	for _, c := range turn.Citations {
 		_, err = tx.Exec(ctx, `
 			INSERT INTO qa_citations (
-				id, turn_id, chunk_id, document_id, title_snapshot, page_start, origin, graph_supplement, label
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+				id, turn_id, chunk_id, document_id, title_snapshot, page_start, origin, graph_supplement, label, external_url
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 			db.MustUUID(db.NewID()), db.MustUUID(turn.ID),
 			nullableUUID(c.ChunkID), nullableUUID(c.DocumentID),
-			c.TitleSnapshot, nullablePageStart(c.PageStart), c.Origin, c.GraphSupplement, c.Label)
+			c.TitleSnapshot, nullablePageStart(c.PageStart), c.Origin, c.GraphSupplement, c.Label, nullableText(c.ExternalURL))
 		if err != nil {
 			return err
 		}
@@ -341,6 +350,13 @@ func nullablePageStart(p int) any {
 		return p
 	}
 	return nil
+}
+
+func nullableText(s string) any {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	return s
 }
 
 func autoSessionTitle(current, question string) string {

@@ -28,14 +28,23 @@ type Session struct {
 
 // Turn 表示会话中已完整验证并落库的一轮问答。
 type Turn struct {
-	ID         string     `json:"id"`
-	Question   string     `json:"question"`
-	Answer     string     `json:"answer"`
-	AnswerKind string     `json:"answer_kind"`
-	Rewritten  bool       `json:"rewritten"`
-	Reranked   bool       `json:"reranked"`
-	CreatedAt  string     `json:"created_at"`
-	Citations  []Citation `json:"citations"`
+	ID              string           `json:"id"`
+	Question        string           `json:"question"`
+	Answer          string           `json:"answer"`
+	AnswerKind      string           `json:"answer_kind"`
+	Rewritten       bool             `json:"rewritten"`
+	Reranked        bool             `json:"reranked"`
+	WebSearch       bool             `json:"web_search"`
+	CreatedAt       string           `json:"created_at"`
+	Citations       []Citation       `json:"citations"`
+	ExternalSources []ExternalSource `json:"external_sources"`
+}
+
+// ExternalSource 表示与库内出处分列的公开网页参考条目。
+type ExternalSource struct {
+	Alias string `json:"alias,omitempty"`
+	Title string `json:"title"`
+	URL   string `json:"url"`
 }
 
 // Citation 表示向调用方返回的持久化出处条目。
@@ -62,6 +71,7 @@ type PersistCitation struct {
 	Origin          string
 	GraphSupplement bool
 	Label           string
+	ExternalURL     string
 }
 
 // PersistTurn 是单次原子提交到 qa_turns + qa_citations 的完整领域记录。

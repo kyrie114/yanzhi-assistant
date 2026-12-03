@@ -1016,3 +1016,213 @@ func TestFAQHitDoesNotInvokeRetrievalOrChatModel(t *testing.T) {
 		t.Fatalf("expected ErrNoReadyDocs on negative FAQ fallback, got %v", err)
 	}
 }
+
+type stubWebSearcher struct {
+	mu      sync.Mutex
+	calls   []string
+	sources []qa.WebSource
+	err     error
+}
+
+func (s *stubWebSearcher) SearchWeb(_ context.Context, query string, _ int) ([]qa.WebSource, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, query)
+	if s.err != nil {
+		return nil, s.err
+	}
+	return append([]qa.WebSource(nil), s.sources...), nil
+}
+
+func (s *stubWebSearcher) CallCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.calls)
+}
+
+func allowPublicOnlyURL(_ context.Context, raw string) error {
+	if strings.Contains(raw, "127.0.0.1") || strings.Contains(raw, "169.254.169.254") {
+		return apperr.New("UNSAFE_URL", "这个地址不能抓取")
+	}
+	return nil
+}
+
+func TestWebSearchSeparationSSRFAndToggleOff(t *testing.T) {
+	web := &stubWebSearcher{
+		sources: []qa.WebSource{
+			{Title: "Internal Leak", URL: "http://127.0.0.1:9000/admin", Snippet: "secret"},
+			{Title: "Metadata Leak", URL: "http://169.254.169.254/latest/meta-data/", Snippet: "token"},
+			{Title: "Public Benchmark", URL: "https://arxiv.org/abs/2106.09685", Snippet: "LoRA reduces trainable parameters."},
+		},
+	}
+	h := newHarness(t, qa.WithWebSearcher(web), qa.WithURLChecker(allowPublicOnlyURL))
+	owner := uuid.NewString()
+	kb, err := h.kb.CreateKB(h.ctx, owner, "WebSearchKB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := h.svc.CreateSession(h.ctx, owner, "WebSearch测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty KB with web_search=false returns ErrNoReadyDocs without calling WebSearcher.
+	if _, err := h.svc.StartTurn(h.ctx, owner, sess.ID, "req-no-ready-web-off", qa.AskInput{
+		Question:  "What is LoRA?",
+		Scope:     knowledge.ScopeInput{Type: "kb", KBID: kb.ID},
+		WebSearch: false,
+	}); !errors.Is(err, apperr.ErrNoReadyDocs) {
+		t.Fatalf("expected ErrNoReadyDocs when web_search=false and KB empty, got %v", err)
+	}
+	if web.CallCount() != 0 {
+		t.Fatalf("expected 0 web calls when web_search=false, got %d", web.CallCount())
+	}
+
+	// Empty KB with web_search=true uses web fallback and filters unsafe URLs (AC-16-01).
+	var capturedSystem string
+	h.gw.StreamFn = func(_ context.Context, system, _ string, onDelta func(string) error) error {
+		capturedSystem = system
+		return onDelta("网页指出 LoRA 可大幅减少微调参数 [[w1]]。")
+	}
+	handle, err := h.svc.StartTurn(h.ctx, owner, sess.ID, "req-web-only", qa.AskInput{
+		Question:  "What is LoRA?",
+		Scope:     knowledge.ScopeInput{Type: "kb", KBID: kb.ID},
+		WebSearch: true,
+	})
+	if err != nil {
+		t.Fatalf("StartTurn web fallback failed: %v", err)
+	}
+	evts := collectEvents(h.ctx, handle.Stream)
+	if strings.Contains(capturedSystem, "127.0.0.1") || strings.Contains(capturedSystem, "169.254.169.254") {
+		t.Fatalf("unsafe internal URL leaked into prompt: %s", capturedSystem)
+	}
+	var gotCites, gotExt int
+	var gotKind string
+	for _, e := range evts {
+		m := decodeEventMap(t, e)
+		switch e.Name {
+		case "citations":
+			gotCites = len(m["items"].([]any))
+		case "external_sources":
+			items := m["items"].([]any)
+			gotExt = len(items)
+			first := items[0].(map[string]any)
+			if first["title"] != "Public Benchmark" || first["url"] != "https://arxiv.org/abs/2106.09685" {
+				t.Fatalf("unexpected external_sources item: %+v", first)
+			}
+		case "done":
+			gotKind, _ = m["answer_kind"].(string)
+		}
+	}
+	if gotCites != 0 || gotExt != 1 || gotKind != "web" {
+		t.Fatalf("expected citations=0 external=1 kind=web, got cites=%d ext=%d kind=%s", gotCites, gotExt, gotKind)
+	}
+
+	// Ready doc exists, query does not match KB, web_search=false -> refusal with 0 new web calls (AC-16-02).
+	p1 := uuid.NewString()
+	_ = seedReadyDoc(t, h.kb, owner, kb.ID, "Unrelated Paper", 1,
+		[]knowledge.MemoryParentChunk{{ID: p1, PageStart: 1, Text: "Unrelated parent"}},
+		[]knowledge.MemoryChunkInput{{
+			ID: uuid.NewString(), ParentID: p1, PageStart: 1, ParagraphIndex: 0,
+			Text:      "Quantum optics experiment on mirrors.",
+			Embedding: []float32{0, 0, 1, 0},
+		}},
+	)
+	h.gw.EmbedFn = func(_ context.Context, inputs []string) ([][]float32, error) {
+		out := make([][]float32, len(inputs))
+		for i, q := range inputs {
+			if strings.Contains(strings.ToLower(q), "astronomy") {
+				out[i] = []float32{0, 1, 0, 0}
+			} else {
+				out[i] = []float32{1, 0, 0, 0}
+			}
+		}
+		return out, nil
+	}
+	callsBefore := web.CallCount()
+	refHandle, err := h.svc.StartTurn(h.ctx, owner, sess.ID, "req-web-off-miss", qa.AskInput{
+		Question:  "completely different astronomy question",
+		Scope:     knowledge.ScopeInput{Type: "kb", KBID: kb.ID},
+		WebSearch: false,
+	})
+	if err != nil {
+		t.Fatalf("StartTurn web_search=false: %v", err)
+	}
+	refEvts := collectEvents(h.ctx, refHandle.Stream)
+	if web.CallCount() != callsBefore {
+		t.Fatalf("web search must not run when web_search=false")
+	}
+	var sawRefuse bool
+	for _, e := range refEvts {
+		if e.Name == "external_sources" {
+			t.Fatal("external_sources must not be emitted when web_search=false")
+		}
+		if e.Name == "done" && decodeEventMap(t, e)["answer_kind"] == "refused" {
+			sawRefuse = true
+		}
+	}
+	if !sawRefuse {
+		t.Fatalf("expected refused turn when web_search=false and KB missed")
+	}
+
+	// Mixed KB + Web: both KB citations (with page numbers) and Web external sources (without page numbers) persist separately.
+	p2 := uuid.NewString()
+	_ = seedReadyDoc(t, h.kb, owner, kb.ID, "Adapter Paper", 1,
+		[]knowledge.MemoryParentChunk{{ID: p2, PageStart: 2, Text: "LoRA paper parent"}},
+		[]knowledge.MemoryChunkInput{{
+			ID: uuid.NewString(), ParentID: p2, PageStart: 2, ParagraphIndex: 0,
+			Text:      "LoRA adapter freezes base weights.",
+			Embedding: []float32{1, 0, 0, 0},
+		}},
+	)
+	h.gw.StreamFn = func(_ context.Context, _ string, _ string, onDelta func(string) error) error {
+		return onDelta("本地说明冻结权重 [[c1]]，网页给出公开对比 [[w1]]。")
+	}
+	mixHandle, err := h.svc.StartTurn(h.ctx, owner, sess.ID, "req-mix", qa.AskInput{
+		Question:  "lora adapter",
+		Scope:     knowledge.ScopeInput{Type: "kb", KBID: kb.ID},
+		WebSearch: true,
+	})
+	if err != nil {
+		t.Fatalf("StartTurn mixed: %v", err)
+	}
+	_ = collectEvents(h.ctx, mixHandle.Stream)
+
+	// WebSearcher error degrades gracefully: refuses when KB also misses.
+	web.err = errors.New("search backend timeout")
+	errHandle, err := h.svc.StartTurn(h.ctx, owner, sess.ID, "req-web-err", qa.AskInput{
+		Question:  "completely different astronomy question",
+		Scope:     knowledge.ScopeInput{Type: "kb", KBID: kb.ID},
+		WebSearch: true,
+	})
+	if err != nil {
+		t.Fatalf("StartTurn web err: %v", err)
+	}
+	errEvts := collectEvents(h.ctx, errHandle.Stream)
+	var errRefused bool
+	for _, e := range errEvts {
+		if e.Name == "done" && decodeEventMap(t, e)["answer_kind"] == "refused" {
+			errRefused = true
+		}
+	}
+	if !errRefused {
+		t.Fatal("expected graceful refusal when both KB misses and WebSearcher fails")
+	}
+
+	// Reload session and verify persisted turns preserve web_search and separated citations vs external_sources.
+	reloaded, err := h.svc.GetSession(h.ctx, owner, sess.ID)
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if len(reloaded.Turns) != 4 {
+		t.Fatalf("expected 4 persisted turns, got %d", len(reloaded.Turns))
+	}
+	webOnlyTurn := reloaded.Turns[0]
+	if !webOnlyTurn.WebSearch || webOnlyTurn.AnswerKind != "web" || len(webOnlyTurn.Citations) != 0 || len(webOnlyTurn.ExternalSources) != 1 {
+		t.Fatalf("unexpected web-only persisted turn: %+v", webOnlyTurn)
+	}
+	mixedTurn := reloaded.Turns[2]
+	if !mixedTurn.WebSearch || mixedTurn.AnswerKind != "kb" || len(mixedTurn.Citations) != 1 || len(mixedTurn.ExternalSources) != 1 {
+		t.Fatalf("unexpected mixed persisted turn: %+v", mixedTurn)
+	}
+}

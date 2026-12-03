@@ -45,17 +45,20 @@ import (
 	"yanzhi/server/internal/research"
 	"yanzhi/server/internal/retrieval"
 	"yanzhi/server/internal/suggest"
+	"yanzhi/server/internal/websearch"
 	"yanzhi/server/internal/wiki"
 )
 
 const usage = "Usage: server --in-memory (or ACCOUNT_STORE=memory); JWT_SECRET must contain at least 32 bytes. Optional: HTTP_ADDR, BCRYPT_COST, FILES_ROOT, EMAIL_VERIFICATION_REQUIRED."
 
 type config struct {
-	addr          string
-	jwtSecret     []byte
-	bcryptCost    int
-	filesRoot     string
-	restrictEmail bool
+	addr              string
+	jwtSecret         []byte
+	bcryptCost        int
+	filesRoot         string
+	restrictEmail     bool
+	webSearchEndpoint string
+	webSearchAPIKey   string
 }
 
 // loadConfig is separate from startup so invalid settings cannot start a server.
@@ -102,11 +105,13 @@ func loadConfig(args []string, getenv func(string) string) (config, error) {
 	filesRoot := getenv("FILES_ROOT")
 	restrictEmail := getenv("EMAIL_VERIFICATION_REQUIRED") == "true"
 	return config{
-		addr:          addr,
-		jwtSecret:     []byte(secret),
-		bcryptCost:    cost,
-		filesRoot:     filesRoot,
-		restrictEmail: restrictEmail,
+		addr:              addr,
+		jwtSecret:         []byte(secret),
+		bcryptCost:        cost,
+		filesRoot:         filesRoot,
+		restrictEmail:     restrictEmail,
+		webSearchEndpoint: getenv("WEB_SEARCH_ENDPOINT"),
+		webSearchAPIKey:   getenv("WEB_SEARCH_API_KEY"),
 	}, nil
 }
 
@@ -133,7 +138,11 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	graphMem := graph.NewMemoryStore()
 	faqSvc := faq.NewService(faq.NewMemoryStore(kbStore), gw)
 	qaStore := qa.NewMemoryStore(qa.WithAliveCheck(qa.MemoryAliveChecker(kbStore)))
-	qaSvc := qa.NewService(appCtx, qaStore, kbStore, gw, ret, graphMem, qa.WithFAQMatcher(faqSvc))
+	qaOpts := []qa.Option{qa.WithFAQMatcher(faqSvc)}
+	if cfg.webSearchEndpoint != "" {
+		qaOpts = append(qaOpts, qa.WithWebSearcher(websearch.NewHTTPClient(cfg.webSearchEndpoint, cfg.webSearchAPIKey)))
+	}
+	qaSvc := qa.NewService(appCtx, qaStore, kbStore, gw, ret, graphMem, qaOpts...)
 	readingMem := reading.NewMemoryStore(kbStore)
 	readingSvc := reading.NewService(readingMem, gw)
 	chunkSvc := chunks.NewService(chunks.NewMemoryStore(kbStore, graphMem, readingMem), gw)
@@ -306,7 +315,11 @@ func serveDatabase() error {
 	}
 	faqSvc := faq.NewService(faq.NewPGStore(pool), gw)
 	qaStore := qa.NewPGStore(pool)
-	qaSvc := qa.NewService(ctx, qaStore, library, gw, ret, graphSvc, qa.WithFAQMatcher(faqSvc))
+	qaOpts := []qa.Option{qa.WithFAQMatcher(faqSvc)}
+	if cfg.WebSearchEndpoint != "" {
+		qaOpts = append(qaOpts, qa.WithWebSearcher(websearch.NewHTTPClient(cfg.WebSearchEndpoint, cfg.WebSearchAPIKey)))
+	}
+	qaSvc := qa.NewService(ctx, qaStore, library, gw, ret, graphSvc, qaOpts...)
 	readingSvc := reading.NewService(reading.NewPGStore(pool), gw)
 	chunkSvc := chunks.NewService(chunks.NewPGStore(pool), gw)
 	noteSvc := notes.NewService(notes.NewPGStore(pool), gw)

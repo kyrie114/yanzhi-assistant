@@ -11,6 +11,7 @@ import (
 	"yanzhi/server/internal/apperr"
 	"yanzhi/server/internal/knowledge"
 	"yanzhi/server/internal/platform/db"
+	"yanzhi/server/internal/platform/fetch"
 	"yanzhi/server/internal/prompts"
 	"yanzhi/server/internal/provider"
 	"yanzhi/server/internal/retrieval"
@@ -21,6 +22,7 @@ const (
 	defaultTurnTimeout  = 120 * time.Second
 	defaultGraphLimit   = 3
 	defaultHistoryLimit = 5
+	defaultWebLimit     = 5
 	persistTimeout      = 5 * time.Second
 )
 
@@ -79,6 +81,14 @@ func WithWebSearcher(w WebSearcher) Option {
 	return func(s *Service) { s.web = w }
 }
 
+func WithURLChecker(fn func(context.Context, string) error) Option {
+	return func(s *Service) {
+		if fn != nil {
+			s.urlChecker = fn
+		}
+	}
+}
+
 func WithFeedbackRecorder(f FeedbackRecorder) Option {
 	return func(s *Service) { s.feedback = f }
 }
@@ -96,7 +106,9 @@ type Service struct {
 	turnTimeout  time.Duration
 	graphLimit   int
 	historyLimit int
+	webLimit     int
 	nowFn        func() time.Time
+	urlChecker   func(context.Context, string) error
 
 	// Slice 2/3 可选扩展钩子（默认 nil，不触发未建表依赖）
 	prefs    PreferenceReader
@@ -128,7 +140,9 @@ func NewService(
 		turnTimeout:  defaultTurnTimeout,
 		graphLimit:   defaultGraphLimit,
 		historyLimit: defaultHistoryLimit,
+		webLimit:     defaultWebLimit,
 		nowFn:        func() time.Time { return time.Now().UTC() },
+		urlChecker:   fetch.Check,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -180,10 +194,12 @@ type turnRunInput struct {
 
 type retrievalWireItem struct {
 	Alias           string `json:"alias"`
+	Origin          string `json:"origin,omitempty"`
 	ChunkID         string `json:"chunk_id"`
 	DocumentID      string `json:"document_id"`
 	Title           string `json:"title"`
 	Page            int    `json:"page"`
+	URL             string `json:"url,omitempty"`
 	Label           string `json:"label"`
 	GraphSupplement bool   `json:"graph_supplement"`
 }
@@ -221,7 +237,7 @@ func (s *Service) StartTurn(ctx context.Context, owner, sessionID, reqID string,
 		faqMatched = ok
 	}
 
-	if noReadyErr != nil && !IsSmalltalk(question) && !faqMatched {
+	if noReadyErr != nil && !IsSmalltalk(question) && !faqMatched && !(in.WebSearch && s.web != nil) {
 		return TurnHandle{}, noReadyErr
 	}
 	if !faqMatched {
@@ -323,18 +339,33 @@ func (s *Service) runTurn(genCtx context.Context, ts *TurnStream, in turnRunInpu
 		}
 	}
 
-	// 3. FR-11 混合检索与重排（含阈值过滤与 Top-5 截断）
+	// 3. FR-11 混合检索与重排（含阈值过滤与 Top-5 截断），以及 FR-15 公开网页检索补充
 	ts.Publish("progress", map[string]any{"stage": "search"})
-	searchRes, err := s.ret.Search(genCtx, in.reqID, in.resolved, searchQuery)
-	if s.isCancelled(ts, genCtx) {
-		s.publishCancelled(ts, in.reqID)
-		return
+	var searchRes retrieval.SearchResult
+	if len(in.resolved.DocIDs()) > 0 {
+		res, sErr := s.ret.Search(genCtx, in.reqID, in.resolved, searchQuery)
+		if s.isCancelled(ts, genCtx) {
+			s.publishCancelled(ts, in.reqID)
+			return
+		}
+		if sErr != nil {
+			s.publishFailure(ts, genCtx, in.reqID, sErr, "MODEL_UNAVAILABLE", "检索失败")
+			return
+		}
+		searchRes = res
 	}
-	if err != nil {
-		s.publishFailure(ts, genCtx, in.reqID, err, "MODEL_UNAVAILABLE", "检索失败")
-		return
+	var webSources []WebSource
+	if in.askInput.WebSearch && s.web != nil {
+		rawWeb, wErr := s.web.SearchWeb(genCtx, searchQuery, s.webLimit)
+		if s.isCancelled(ts, genCtx) {
+			s.publishCancelled(ts, in.reqID)
+			return
+		}
+		if wErr == nil {
+			webSources = s.filterWebSources(genCtx, rawWeb)
+		}
 	}
-	if len(searchRes.Hits) == 0 {
+	if len(searchRes.Hits) == 0 && len(webSources) == 0 {
 		s.finishRefusedTurn(ts, genCtx, in, rewritten, searchRes.Reranked, nil, nil)
 		return
 	}
@@ -348,7 +379,7 @@ func (s *Service) runTurn(genCtx context.Context, ts *TurnStream, in turnRunInpu
 	}
 	var graphExtraIDs []string
 	var graphHits []retrieval.Hit
-	if s.graph != nil && len(in.resolved.GraphDocIDs()) > 0 {
+	if len(searchRes.Hits) > 0 && s.graph != nil && len(in.resolved.GraphDocIDs()) > 0 {
 		ts.Publish("progress", map[string]any{"stage": "graph"})
 		extraIDs, gErr := s.graph.Supplement(genCtx, in.resolved, candIDs, searchRes.Generation, s.graphLimit)
 		if s.isCancelled(ts, genCtx) {
@@ -376,12 +407,13 @@ func (s *Service) runTurn(genCtx context.Context, ts *TurnStream, in turnRunInpu
 	}
 
 	// 5. 装配引用别名并推送 retrieval 事件
-	aliases := make([]Alias, 0, len(searchRes.Hits)+len(graphHits))
-	wireRetrieval := make([]retrievalWireItem, 0, len(searchRes.Hits)+len(graphHits))
+	aliases := make([]Alias, 0, len(searchRes.Hits)+len(graphHits)+len(webSources))
+	wireRetrieval := make([]retrievalWireItem, 0, len(searchRes.Hits)+len(graphHits)+len(webSources))
 	for i, h := range searchRes.Hits {
 		name := fmt.Sprintf("c%d", i+1)
 		aliases = append(aliases, Alias{
 			Name:    name,
+			Origin:  "kb",
 			ChunkID: h.ChunkID,
 			DocID:   h.DocumentID,
 			Title:   h.Title,
@@ -392,6 +424,7 @@ func (s *Service) runTurn(genCtx context.Context, ts *TurnStream, in turnRunInpu
 		})
 		wireRetrieval = append(wireRetrieval, retrievalWireItem{
 			Alias:           name,
+			Origin:          "kb",
 			ChunkID:         h.ChunkID,
 			DocumentID:      h.DocumentID,
 			Title:           h.Title,
@@ -404,6 +437,7 @@ func (s *Service) runTurn(genCtx context.Context, ts *TurnStream, in turnRunInpu
 		name := fmt.Sprintf("g%d", i+1)
 		aliases = append(aliases, Alias{
 			Name:    name,
+			Origin:  "kb",
 			ChunkID: h.ChunkID,
 			DocID:   h.DocumentID,
 			Title:   h.Title,
@@ -414,12 +448,30 @@ func (s *Service) runTurn(genCtx context.Context, ts *TurnStream, in turnRunInpu
 		})
 		wireRetrieval = append(wireRetrieval, retrievalWireItem{
 			Alias:           name,
+			Origin:          "kb",
 			ChunkID:         h.ChunkID,
 			DocumentID:      h.DocumentID,
 			Title:           h.Title,
 			Page:            h.PageStart,
 			Label:           Label(h.Title, h.PageStart),
 			GraphSupplement: true,
+		})
+	}
+	for i, w := range webSources {
+		name := fmt.Sprintf("w%d", i+1)
+		aliases = append(aliases, Alias{
+			Name:   name,
+			Origin: "web",
+			Title:  w.Title,
+			URL:    w.URL,
+			Text:   w.Snippet,
+		})
+		wireRetrieval = append(wireRetrieval, retrievalWireItem{
+			Alias:  name,
+			Origin: "web",
+			Title:  w.Title,
+			URL:    w.URL,
+			Label:  w.Title,
 		})
 	}
 	ts.Publish("retrieval", map[string]any{"items": wireRetrieval})
@@ -490,8 +542,11 @@ func (s *Service) runTurn(genCtx context.Context, ts *TurnStream, in turnRunInpu
 		return
 	}
 
-	persistCites, wireCites := buildCitations(usedAliases)
+	persistCites, wireCites, wireExternal := buildCitations(usedAliases)
 	ts.Publish("citations", map[string]any{"items": wireCites})
+	if len(wireExternal) > 0 {
+		ts.Publish("external_sources", map[string]any{"items": wireExternal})
+	}
 
 	if ts.StopRequested() {
 		s.publishCancelled(ts, in.reqID)
@@ -723,15 +778,68 @@ func (s *Service) publishFailure(ts *TurnStream, genCtx context.Context, reqID s
 	})
 }
 
-func buildCitations(used []Alias) ([]PersistCitation, []Citation) {
-	persist := make([]PersistCitation, 0, len(used))
-	wire := make([]Citation, 0, len(used))
-	seen := make(map[string]struct{}, len(used))
-	for _, a := range used {
-		if _, dup := seen[a.ChunkID]; dup {
+func (s *Service) filterWebSources(ctx context.Context, raw []WebSource) []WebSource {
+	checker := s.urlChecker
+	if checker == nil {
+		checker = fetch.Check
+	}
+	out := make([]WebSource, 0, min(s.webLimit, len(raw)))
+	seen := make(map[string]struct{}, len(raw))
+	for _, item := range raw {
+		title := strings.TrimSpace(item.Title)
+		u := strings.TrimSpace(item.URL)
+		if title == "" || u == "" {
 			continue
 		}
-		seen[a.ChunkID] = struct{}{}
+		if _, dup := seen[u]; dup {
+			continue
+		}
+		if err := checker(ctx, u); err != nil {
+			continue
+		}
+		seen[u] = struct{}{}
+		out = append(out, WebSource{
+			Title:   title,
+			URL:     u,
+			Snippet: strings.TrimSpace(item.Snippet),
+		})
+		if len(out) >= s.webLimit {
+			break
+		}
+	}
+	return out
+}
+
+func buildCitations(used []Alias) ([]PersistCitation, []Citation, []ExternalSource) {
+	persist := make([]PersistCitation, 0, len(used))
+	wireKB := make([]Citation, 0, len(used))
+	wireWeb := make([]ExternalSource, 0)
+	seenKB := make(map[string]struct{}, len(used))
+	seenWeb := make(map[string]struct{}, len(used))
+	for _, a := range used {
+		if a.Origin == "web" {
+			if _, dup := seenWeb[a.URL]; dup {
+				continue
+			}
+			seenWeb[a.URL] = struct{}{}
+			persist = append(persist, PersistCitation{
+				TitleSnapshot: a.Title,
+				PageStart:     0,
+				Origin:        "web",
+				Label:         a.Title,
+				ExternalURL:   a.URL,
+			})
+			wireWeb = append(wireWeb, ExternalSource{
+				Alias: a.Name,
+				Title: a.Title,
+				URL:   a.URL,
+			})
+			continue
+		}
+		if _, dup := seenKB[a.ChunkID]; dup {
+			continue
+		}
+		seenKB[a.ChunkID] = struct{}{}
 		lbl := Label(a.Title, a.Page)
 		persist = append(persist, PersistCitation{
 			ChunkID:         a.ChunkID,
@@ -744,7 +852,7 @@ func buildCitations(used []Alias) ([]PersistCitation, []Citation) {
 		})
 		cid := a.ChunkID
 		did := a.DocID
-		wire = append(wire, Citation{
+		wireKB = append(wireKB, Citation{
 			ChunkID:         &cid,
 			DocumentID:      &did,
 			Label:           lbl,
@@ -752,7 +860,7 @@ func buildCitations(used []Alias) ([]PersistCitation, []Citation) {
 			GraphSupplement: a.Graph,
 		})
 	}
-	return persist, wire
+	return persist, wireKB, wireWeb
 }
 
 func formatHistory(turns []HistoryTurn) string {
@@ -774,6 +882,10 @@ func formatSources(aliases []Alias) string {
 	for i, a := range aliases {
 		if i > 0 {
 			b.WriteByte('\n')
+		}
+		if a.Origin == "web" {
+			fmt.Fprintf(&b, "[%s] 公开网页：%s (%s)\n<<<DOCUMENT>>>\n%s\n<<<END>>>", a.Name, a.Title, a.URL, strings.TrimSpace(a.Text))
+			continue
 		}
 		lbl := Label(a.Title, a.Page)
 		if a.Graph {

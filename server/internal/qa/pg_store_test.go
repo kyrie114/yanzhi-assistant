@@ -137,11 +137,55 @@ func TestPGStoreSessionTurnsAndCitations(t *testing.T) {
 		t.Fatalf("GetSession got %+v err=%v", detail, err)
 	}
 
-	// Deleting doc normalizes citation label to 来源已删除
+	// Web citation + KB citation round-trip (FR-15)
+	webTurnID := uuid.NewString()
+	err = store.SaveTurn(ctx, "新会话", qa.PersistTurn{
+		ID:         webTurnID,
+		SessionID:  sess.ID,
+		Question:   "Compare with online guide",
+		Answer:     "KB plus external guide",
+		AnswerKind: "kb",
+		WebSearch:  true,
+		Scope:      knowledge.ScopeInput{Type: "kb", KBID: kbID},
+		Citations: []qa.PersistCitation{
+			{
+				ChunkID:       chunkID,
+				DocumentID:    docID,
+				TitleSnapshot: "QADoc",
+				PageStart:     3,
+				Origin:        "kb",
+				Label:         "QADoc, 第 3 页",
+			},
+			{
+				TitleSnapshot: "Public Guide",
+				PageStart:     0,
+				Origin:        "web",
+				Label:         "Public Guide",
+				ExternalURL:   "https://example.org/guide",
+			},
+		},
+		CreatedAt: time.Now().UTC().Add(time.Second),
+	})
+	if err != nil {
+		t.Fatalf("SaveTurn web: %v", err)
+	}
+	detailWithWeb, err := store.GetSession(ctx, owner, sess.ID)
+	if err != nil || len(detailWithWeb.Turns) != 2 {
+		t.Fatalf("GetSession web turns: %+v err=%v", detailWithWeb, err)
+	}
+	wt := detailWithWeb.Turns[1]
+	if !wt.WebSearch || len(wt.Citations) != 1 || len(wt.ExternalSources) != 1 {
+		t.Fatalf("unexpected web turn separation: %+v", wt)
+	}
+	if wt.ExternalSources[0].Title != "Public Guide" || wt.ExternalSources[0].URL != "https://example.org/guide" {
+		t.Fatalf("unexpected external source: %+v", wt.ExternalSources[0])
+	}
+
+	// Deleting doc normalizes only KB citation label to 来源已删除, preserving external sources
 	_, _ = pool.Exec(ctx, `DELETE FROM documents WHERE id = $1::uuid`, docID)
 	detailAfterDelete, err := store.GetSession(ctx, owner, sess.ID)
-	if err != nil || detailAfterDelete.Turns[0].Citations[0].Label != "来源已删除" {
-		t.Fatalf("expected 来源已删除 after doc delete, got %+v err=%v", detailAfterDelete, err)
+	if err != nil || detailAfterDelete.Turns[0].Citations[0].Label != "来源已删除" || len(detailAfterDelete.Turns[1].ExternalSources) != 1 {
+		t.Fatalf("expected 来源已删除 for KB and preserved external source, got %+v err=%v", detailAfterDelete, err)
 	}
 
 	patched, err := store.PatchSession(ctx, owner, sess.ID, "重命名会话")

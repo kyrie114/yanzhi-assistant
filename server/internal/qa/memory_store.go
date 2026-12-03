@@ -30,6 +30,7 @@ type memTurn struct {
 	AnswerKind string
 	Rewritten  bool
 	Reranked   bool
+	WebSearch  bool
 	CreatedAt  time.Time
 	Citations  []PersistCitation
 }
@@ -167,7 +168,19 @@ func (s *MemoryStore) GetSession(_ context.Context, owner, id string) (Session, 
 
 	for _, t := range turnsSnap {
 		cites := make([]Citation, 0, len(t.Citations))
+		ext := make([]ExternalSource, 0)
 		for _, c := range t.Citations {
+			if c.Origin == "web" {
+				title := c.Label
+				if title == "" {
+					title = c.TitleSnapshot
+				}
+				ext = append(ext, ExternalSource{
+					Title: title,
+					URL:   c.ExternalURL,
+				})
+				continue
+			}
 			var wire Citation
 			wire.Origin = c.Origin
 			wire.GraphSupplement = c.GraphSupplement
@@ -189,14 +202,16 @@ func (s *MemoryStore) GetSession(_ context.Context, owner, id string) (Session, 
 			cites = append(cites, wire)
 		}
 		out.Turns = append(out.Turns, Turn{
-			ID:         t.ID,
-			Question:   t.Question,
-			Answer:     t.Answer,
-			AnswerKind: t.AnswerKind,
-			Rewritten:  t.Rewritten,
-			Reranked:   t.Reranked,
-			CreatedAt:  clock.Format(t.CreatedAt),
-			Citations:  cites,
+			ID:              t.ID,
+			Question:        t.Question,
+			Answer:          t.Answer,
+			AnswerKind:      t.AnswerKind,
+			Rewritten:       t.Rewritten,
+			Reranked:        t.Reranked,
+			WebSearch:       t.WebSearch,
+			CreatedAt:       clock.Format(t.CreatedAt),
+			Citations:       cites,
+			ExternalSources: ext,
 		})
 	}
 	return out, nil
@@ -292,6 +307,7 @@ func (s *MemoryStore) SaveTurn(_ context.Context, currentTitle string, turn Pers
 		AnswerKind: turn.AnswerKind,
 		Rewritten:  turn.Rewritten,
 		Reranked:   turn.Reranked,
+		WebSearch:  turn.WebSearch,
 		CreatedAt:  ts,
 		Citations:  cites,
 	})

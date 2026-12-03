@@ -3,14 +3,16 @@ package qa
 import "strings"
 
 type Alias struct {
-	Name     string
-	ChunkID  string
-	DocID    string
-	Title    string
-	Page     int
-	Graph    bool
-	Parent   string
-	Text     string
+	Name    string
+	Origin  string // "kb" | "web"
+	ChunkID string
+	DocID   string
+	Title   string
+	Page    int
+	URL     string
+	Graph   bool
+	Parent  string
+	Text    string
 }
 
 type Decoder struct {
@@ -84,13 +86,30 @@ func (d *Decoder) take(inner string) {
 
 func (d *Decoder) Used() []Alias { return d.used }
 
-const Refusal = "知识库中未找到相关依据"
+const (
+	Refusal          = "知识库中未找到相关依据"
+	webOnlyPrefix    = "知识库中未找到相关依据，以下内容参考公开网页：\n"
+)
 
 func Finalize(visible string, used []Alias, refuse bool) (string, []Alias, string) {
 	if refuse || len(used) == 0 {
 		return Refusal, nil, "refused"
 	}
-	return strings.TrimSpace(visible), used, "kb"
+	trimmed := strings.TrimSpace(visible)
+	hasKB := false
+	for _, a := range used {
+		if a.Origin != "web" {
+			hasKB = true
+			break
+		}
+	}
+	if hasKB {
+		return trimmed, used, "kb"
+	}
+	if !strings.Contains(trimmed, "知识库") {
+		trimmed = webOnlyPrefix + trimmed
+	}
+	return trimmed, used, "web"
 }
 
 func Label(title string, page int) string {

@@ -701,3 +701,107 @@ func TestQASSEDisconnectResumeStopAndDeletedDocCitation(t *testing.T) {
 		t.Fatalf("expected only 1 turn with deleted label, got %+v", detail.Turns)
 	}
 }
+
+type httpStubWebSearcher struct {
+	calls int
+	items []qa.WebSource
+}
+
+func (s *httpStubWebSearcher) SearchWeb(_ context.Context, _ string, _ int) ([]qa.WebSource, error) {
+	s.calls++
+	return append([]qa.WebSource(nil), s.items...), nil
+}
+
+func TestQAWebSearchHTTPFlowAndOffRefusal(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	acctStore := account.NewMemoryStore()
+	acctSvc := account.NewService(acctStore, clock.System{}, []byte("qa-http-test-secret"), bcrypt.MinCost)
+	kb := knowledge.NewMemoryStore(acctStore, nil, nil)
+	qaStore := qa.NewMemoryStore(qa.WithAliveCheck(qa.MemoryAliveChecker(kb)))
+	gw := provider.NewMemoryGateway()
+	graphMem := graph.NewMemoryStore()
+	ret := retrieval.NewEngine(retrieval.NewMemoryCorpus(qa.MemoryChunkSource(kb)), gw, retrieval.DefaultSearchConfig())
+	webStub := &httpStubWebSearcher{
+		items: []qa.WebSource{
+			{Title: "Public ArXiv Entry", URL: "https://arxiv.org/abs/2106.09685", Snippet: "External summary."},
+		},
+	}
+	qaSvc := qa.NewService(ctx, qaStore, kb, gw, ret, graphMem,
+		qa.WithWebSearcher(webStub),
+		qa.WithURLChecker(func(context.Context, string) error { return nil }),
+	)
+	handler := NewHandler(acctSvc, WithKnowledge(kb), WithQA(qaSvc))
+	user, err := acctSvc.Register("websearch-http@example.com", "用户", "Password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := acctSvc.Login("websearch-http@example.com", "Password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := qaSvc.CreateSession(ctx, user.ID, "网页补充会话")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	// 1. web_search=true with no KB docs returns external_sources and empty citations (AC-16-01).
+	gw.StreamFn = func(_ context.Context, _ string, _ string, onDelta func(string) error) error {
+		return onDelta("参考公开网页 [[w1]]。")
+	}
+	bodyBytes, _ := json.Marshal(map[string]any{
+		"question":   "公开网页有什么说明",
+		"scope":      map[string]any{"type": "all"},
+		"web_search": true,
+	})
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/qa/sessions/"+sess.ID+"/turns", bytes.NewReader(bodyBytes))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames := readSSEFrames(t, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || webStub.calls != 1 {
+		t.Fatalf("expected 200 and 1 web call, got status=%d calls=%d", resp.StatusCode, webStub.calls)
+	}
+	var sawExt bool
+	var citesLen = -1
+	for _, fr := range frames {
+		if fr.Event == "citations" {
+			citesLen = len(fr.Data["items"].([]any))
+		}
+		if fr.Event == "external_sources" {
+			sawExt = len(fr.Data["items"].([]any)) == 1
+		}
+	}
+	if !sawExt || citesLen != 0 {
+		t.Fatalf("expected external_sources=1 and citations=0, got sawExt=%v citesLen=%d", sawExt, citesLen)
+	}
+
+	// Verify GET session returns separated citations and external_sources.
+	code, _, detailBody := do(t, handler, http.MethodGet, "/api/v1/qa/sessions/"+sess.ID, tok.AccessToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET session failed: %d", code)
+	}
+	var detail qa.Session
+	decode(t, detailBody, &detail)
+	if len(detail.Turns) != 1 || !detail.Turns[0].WebSearch || len(detail.Turns[0].ExternalSources) != 1 || len(detail.Turns[0].Citations) != 0 {
+		t.Fatalf("unexpected GET session web turn: %+v", detail)
+	}
+
+	// 2. web_search=false rejects without invoking WebSearcher (AC-16-02).
+	code, _, errBody := do(t, handler, http.MethodPost, "/api/v1/qa/sessions/"+sess.ID+"/turns", tok.AccessToken, map[string]any{
+		"question":   "公开网页有什么说明",
+		"scope":      map[string]any{"type": "all"},
+		"web_search": false,
+	})
+	mustError(t, code, errBody, http.StatusConflict, "NO_READY_DOCUMENTS", "请先上传资料并等待处理完成")
+	if webStub.calls != 1 {
+		t.Fatalf("expected web_search=false not to invoke WebSearcher, got calls=%d", webStub.calls)
+	}
+}
