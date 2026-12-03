@@ -150,10 +150,12 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	}
 	kbStore := knowledge.NewMemoryStore(accStore, blobStore, nil)
 	gw := provider.NewMemoryGateway()
+	memCorpus := retrieval.NewMemoryCorpus(qa.MemoryChunkSource(kbStore))
 	ret := retrieval.NewEngine(
-		retrieval.NewMemoryCorpus(qa.MemoryChunkSource(kbStore)),
+		memCorpus,
 		gw,
 		retrieval.DefaultSearchConfig(),
+		retrieval.WithQuestionRecaller(memCorpus),
 	)
 	graphMem := graph.NewMemoryStore()
 	faqSvc := faq.NewService(faq.NewMemoryStore(kbStore), gw)
@@ -322,19 +324,21 @@ func serveDatabase() error {
 			Min: cfg.ChunkMin, Max: cfg.ChunkMax, Overlap: cfg.ChunkOverlap,
 			ParentMin: cfg.ParentMin, ParentMax: cfg.ParentMax,
 		},
-		EmbedBatch: cfg.EmbedBatch,
-		Timeout:    cfg.DocTimeout,
+		EmbedBatch:        cfg.EmbedBatch,
+		Timeout:           cfg.DocTimeout,
+		GenerateQuestions: cfg.GenerateQuestions,
 	}
 	gw := provider.NewPGGateway(pool, models, aiClient)
 	gw.Logger = logger
-	ret := retrieval.NewEngine(retrieval.NewPGCorpus(pool), gw, retrieval.SearchConfig{
+	pgCorpus := retrieval.NewPGCorpus(pool)
+	ret := retrieval.NewEngine(pgCorpus, gw, retrieval.SearchConfig{
 		TopK:             cfg.TopK,
 		RecallLimit:      20,
 		RRFK:             cfg.RRFK,
 		BM25K1:           cfg.BM25K1,
 		BM25B:            cfg.BM25B,
 		DefaultThreshold: cfg.Threshold,
-	})
+	}, retrieval.WithQuestionRecaller(pgCorpus))
 	graphSvc := graph.Service{Pool: pool, AI: aiClient, Models: models, Logger: logger, Timeout: cfg.DocTimeout}
 	for range max(1, cfg.IngestWorkers) {
 		go jobs.Loop(ctx, pool, []string{"ingest"}, runner.Run)

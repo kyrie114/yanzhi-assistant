@@ -171,4 +171,29 @@ func TestPGCorpusVectorKeywordAndHydration(t *testing.T) {
 	if err != nil || len(foreignHits) != 0 {
 		t.Fatalf("foreign VectorRecall leaked: %v %v", foreignHits, err)
 	}
+
+	// Generated question recall (vector + keyword) and tenant/generation isolation (FR-12 AC-13-02).
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO chunk_questions (id, chunk_id, text, embedding, embedding_generation)
+		VALUES ($1::uuid, $2::uuid, '通俗冷门问法', $3, 2),
+		       ($4::uuid, $5::uuid, '旧代际问法', $3, 1),
+		       ($6::uuid, $7::uuid, '未完成文档问法', $3, 2)`,
+		uuid.NewString(), chunkCurr, makeVec(0, 1),
+		uuid.NewString(), chunkStale,
+		uuid.NewString(), chunkPending); err != nil {
+		t.Fatalf("insert chunk_questions: %v", err)
+	}
+	for _, term := range textutil.Terms("ColloquialTerm7") {
+		_, _ = pool.Exec(ctx, `INSERT INTO chunk_postings (chunk_id, term, field, tf) VALUES ($1::uuid, $2, 'question', 2)`, chunkCurr, term)
+	}
+	qVecQuestion := make([]float32, vecDim)
+	qVecQuestion[1] = 1
+	qrHits, err := corpus.QuestionRecall(ctx, scope, qVecQuestion, 2, "ColloquialTerm7", 10)
+	if err != nil || len(qrHits) != 1 || qrHits[0] != chunkCurr {
+		t.Fatalf("QuestionRecall expected [%s], got %v err=%v", chunkCurr, qrHits, err)
+	}
+	qrForeign, err := corpus.QuestionRecall(ctx, pgScope{owner: other, docs: []string{docReady}}, qVecQuestion, 2, "ColloquialTerm7", 10)
+	if err != nil || len(qrForeign) != 0 {
+		t.Fatalf("foreign QuestionRecall leaked: %v %v", qrForeign, err)
+	}
 }

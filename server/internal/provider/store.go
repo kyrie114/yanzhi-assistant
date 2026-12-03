@@ -197,8 +197,17 @@ func (s Store) reindex(ctx context.Context, tx pgx.Tx, model string, dim int) er
 		if _, err := tx.Exec(ctx, stmt); err != nil {
 			return err
 		}
-	} else if _, err := tx.Exec(ctx, `UPDATE chunks SET embedding = NULL`); err != nil {
-		return err
+		qStmt := fmt.Sprintf("ALTER TABLE chunk_questions ALTER COLUMN embedding TYPE vector(%d) USING NULL", dim)
+		if _, err := tx.Exec(ctx, qStmt); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE chunks SET embedding = NULL`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE chunk_questions SET embedding = NULL`); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE embedding_generations SET active = false WHERE active`); err != nil {
 		return err

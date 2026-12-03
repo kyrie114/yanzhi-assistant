@@ -349,6 +349,14 @@ func MemoryChunkSource(kb *knowledge.MemoryStore) retrieval.ChunkSource {
 		snaps := kb.ScopedChunkSnapshots(owner, docIDs)
 		out := make([]retrieval.ChunkSnapshot, len(snaps))
 		for i, s := range snaps {
+			qs := make([]retrieval.QuestionSnapshot, len(s.Questions))
+			for qi, q := range s.Questions {
+				qs[qi] = retrieval.QuestionSnapshot{
+					Text:      q.Text,
+					Embedding: q.Embedding,
+					Terms:     q.Terms,
+				}
+			}
 			out[i] = retrieval.ChunkSnapshot{
 				ChunkID:             s.ChunkID,
 				DocumentID:          s.DocumentID,
@@ -361,6 +369,7 @@ func MemoryChunkSource(kb *knowledge.MemoryStore) retrieval.ChunkSource {
 				EmbeddingGeneration: s.EmbeddingGeneration,
 				Terms:               s.Terms,
 				TermCount:           s.TermCount,
+				Questions:           qs,
 			}
 		}
 		return out

@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -143,16 +144,47 @@ func TestIngestFaultInjectionAndReembedPG(t *testing.T) {
 			w.WriteHeader(http.StatusGatewayTimeout)
 			return
 		}
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		n := len(req.Input)
+		if n == 0 {
+			n = 1
+		}
 		vec := make([]float32, embedDim.Load())
 		for i := range vec {
 			vec[i] = 0.25
 		}
-		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[0.25,0.25,0.25,0.25]}],"usage":{"prompt_tokens":5}}`))
+		data := make([]map[string]any, n)
+		for i := 0; i < n; i++ {
+			data[i] = map[string]any{"index": i, "embedding": vec}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data":  data,
+			"usage": map[string]any{"prompt_tokens": 5},
+		})
 	}))
 	defer embedSrv.Close()
 
+	chatSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]string{"content": `["什么是低秩适配？", "如何减少可训练参数？"]`}},
+			},
+			"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 8},
+		})
+	}))
+	defer chatSrv.Close()
+
 	owner, _, docID, key := seedIngestFixtures(t, pool, store, embedSrv.URL)
 	models := provider.Store{Pool: pool, Key: []byte("0123456789abcdef0123456789abcdef")}
+	chatKey := "sk-ingest-chat-test"
+	if _, err := models.Put(ctx, "chat", provider.PutInput{
+		BaseURL: chatSrv.URL, ModelName: "chat-test", APIKey: &chatKey,
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. Docreader unavailable -> failed with MsgDocreader
 	reqID := uuid.NewString()
@@ -166,6 +198,7 @@ func TestIngestFaultInjectionAndReembedPG(t *testing.T) {
 		Reader: docreader.New("127.0.0.1:1", "tok", 200*time.Millisecond),
 		Models: models, AI: provider.Client{HTTP: embedSrv.Client()},
 		Chunk: DefaultConfig(), EmbedBatch: 8, Timeout: 2 * time.Second,
+		GenerateQuestions: true,
 	}
 	if err := runner.Run(ctx, *job); err == nil {
 		t.Fatal("expected docreader failure")
@@ -245,6 +278,32 @@ func TestIngestFaultInjectionAndReembedPG(t *testing.T) {
 	if logCount < 4 {
 		t.Fatalf("expected embedding model_call_logs recorded, got %d", logCount)
 	}
+
+	var qCount, qPostings int
+	_ = pool.QueryRow(ctx, `
+		SELECT count(*) FROM chunk_questions q
+		JOIN chunks c ON c.id = q.chunk_id
+		WHERE c.document_id = $1::uuid AND q.embedding IS NOT NULL`, db.MustUUID(docID)).Scan(&qCount)
+	_ = pool.QueryRow(ctx, `
+		SELECT count(*) FROM chunk_postings p
+		JOIN chunks c ON c.id = p.chunk_id
+		WHERE c.document_id = $1::uuid AND p.field = 'question'`, db.MustUUID(docID)).Scan(&qPostings)
+	if qCount != 2 || qPostings == 0 {
+		t.Fatalf("expected 2 embedded chunk_questions and question postings, got qCount=%d qPostings=%d", qCount, qPostings)
+	}
+
+	// Second reembed exercises reembedExistingQuestions path cleanly.
+	if err := jobs.Enqueue(ctx, pool, "reembed", owner, docID, uuid.NewString(), 10, 1); err != nil {
+		t.Fatalf("enqueue 5: %v", err)
+	}
+	job5, err := jobs.Claim(ctx, pool, []string{"reembed"})
+	if err != nil || job5 == nil {
+		t.Fatalf("claim 5: %v %+v", err, job5)
+	}
+	if err := runner.Reembed(ctx, *job5); err != nil {
+		t.Fatalf("Reembed existing questions failed: %v", err)
+	}
+	_ = jobs.Succeed(ctx, pool, job5.ID)
 
 	if alive, err := Alive(ctx, pool, docID); err != nil || !alive {
 		t.Fatalf("Alive got %v %v", alive, err)

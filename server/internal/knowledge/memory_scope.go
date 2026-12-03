@@ -21,6 +21,12 @@ type parentChunkRecord struct {
 	Text       string
 }
 
+type chunkQuestionRecord struct {
+	Text      string
+	Embedding []float32
+	Terms     map[string]int
+}
+
 type chunkRecord struct {
 	ID                  string
 	DocumentID          string
@@ -34,6 +40,7 @@ type chunkRecord struct {
 	EmbeddingGeneration int64
 	Terms               map[string]int
 	TermCount           int
+	Questions           []chunkQuestionRecord
 }
 
 type chunkRevisionRecord struct {
@@ -42,6 +49,19 @@ type chunkRevisionRecord struct {
 	VersionNo int
 	Text      string
 	CreatedAt string
+}
+
+// MemoryChunkQuestion 描述切块预生成的检索问法及其向量。
+type MemoryChunkQuestion struct {
+	Text      string
+	Embedding []float32
+}
+
+// MemoryChunkQuestionSnapshot 是供内存检索引擎只读消费的预生成问法快照。
+type MemoryChunkQuestionSnapshot struct {
+	Text      string
+	Embedding []float32
+	Terms     map[string]int
 }
 
 // MemoryParentChunk 描述注入内存知识库的父块数据。
@@ -61,6 +81,7 @@ type MemoryChunkInput struct {
 	Text           string
 	VersionNo      int
 	Embedding      []float32
+	Questions      []MemoryChunkQuestion
 }
 
 // MemoryChunkItem 描述内存知识库返回的分页切块摘要（不含向量）。
@@ -94,6 +115,7 @@ type MemoryChunkSnapshot struct {
 	EmbeddingGeneration int64
 	Terms               map[string]int
 	TermCount           int
+	Questions           []MemoryChunkQuestionSnapshot
 }
 
 func (m *MemoryStore) deleteDocChunksLocked(docID string) {
@@ -159,6 +181,18 @@ func (m *MemoryStore) SeedChunks(owner, docID string, generation int64, parents 
 			ver = 1
 		}
 		vec := slices.Clone(c.Embedding)
+		qRecs := make([]chunkQuestionRecord, 0, len(c.Questions))
+		for _, q := range c.Questions {
+			qTF := make(map[string]int)
+			for _, term := range textutil.Terms(q.Text) {
+				qTF[term]++
+			}
+			qRecs = append(qRecs, chunkQuestionRecord{
+				Text:      q.Text,
+				Embedding: slices.Clone(q.Embedding),
+				Terms:     qTF,
+			})
+		}
 		m.chunks[cid] = chunkRecord{
 			ID:                  cid,
 			DocumentID:          docID,
@@ -172,6 +206,7 @@ func (m *MemoryStore) SeedChunks(owner, docID string, generation int64, parents 
 			EmbeddingGeneration: generation,
 			Terms:               tf,
 			TermCount:           len(termsList),
+			Questions:           qRecs,
 		}
 		chunkIDs = append(chunkIDs, cid)
 	}
@@ -394,6 +429,14 @@ func (m *MemoryStore) ScopedChunkSnapshots(owner string, docIDs []string) []Memo
 					parentText = p.Text
 				}
 			}
+			qSnaps := make([]MemoryChunkQuestionSnapshot, len(ch.Questions))
+			for i, q := range ch.Questions {
+				qSnaps[i] = MemoryChunkQuestionSnapshot{
+					Text:      q.Text,
+					Embedding: slices.Clone(q.Embedding),
+					Terms:     maps.Clone(q.Terms),
+				}
+			}
 			out = append(out, MemoryChunkSnapshot{
 				ChunkID:             ch.ID,
 				DocumentID:          doc.ID,
@@ -406,6 +449,7 @@ func (m *MemoryStore) ScopedChunkSnapshots(owner string, docIDs []string) []Memo
 				EmbeddingGeneration: ch.EmbeddingGeneration,
 				Terms:               maps.Clone(ch.Terms),
 				TermCount:           ch.TermCount,
+				Questions:           qSnaps,
 			})
 		}
 	}
@@ -534,6 +578,7 @@ func (m *MemoryStore) ReviseChunk(owner, docID, chunkID, newText string, embeddi
 	ch.VersionNo = oldVersion + 1
 	ch.Terms = tf
 	ch.TermCount = len(termsList)
+	ch.Questions = nil
 	if len(embedding) > 0 {
 		ch.Embedding = slices.Clone(embedding)
 	}

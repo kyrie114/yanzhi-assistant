@@ -167,6 +167,12 @@ func (s *PGStore) ApplyRevision(ctx context.Context, in ApplyRevisionInput) (Chu
 	if _, err := tx.Exec(ctx, `DELETE FROM chunk_postings WHERE chunk_id = $1 AND field = 'text'`, chunkUUID); err != nil {
 		return ChunkItem{}, err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM chunk_postings WHERE chunk_id = $1 AND field = 'question'`, chunkUUID); err != nil {
+		return ChunkItem{}, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM chunk_questions WHERE chunk_id = $1`, chunkUUID); err != nil {
+		return ChunkItem{}, err
+	}
 
 	terms := textutil.Terms(in.NewText)
 	tf := make(map[string]int, len(terms))

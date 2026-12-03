@@ -87,3 +87,15 @@ func TestResearchPromptsRenderSafely(t *testing.T) {
 		t.Fatal("expected ResearchAnswer placeholders to render")
 	}
 }
+
+func TestChunkQuestionsPromptRendersSafely(t *testing.T) {
+	if ChunkQuestions == "" {
+		t.Fatal("ChunkQuestions must not be empty")
+	}
+	got := Render(ChunkQuestions, map[string]string{
+		"chunk": "低秩适配方法通过冻结主干权重减少可训练参数 {formula}",
+	})
+	if got == ChunkQuestions {
+		t.Fatal("expected ChunkQuestions placeholders to render")
+	}
+}

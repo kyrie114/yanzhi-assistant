@@ -13,20 +13,22 @@ import (
 	"yanzhi/server/internal/platform/db"
 	"yanzhi/server/internal/platform/docreader"
 	"yanzhi/server/internal/platform/files"
+	"yanzhi/server/internal/prompts"
 	"yanzhi/server/internal/provider"
 	"yanzhi/server/internal/textutil"
 )
 
 type Runner struct {
-	Pool       *pgxpool.Pool
-	Files      files.Store
-	Reader     *docreader.Client
-	Models     provider.Store
-	AI         provider.Client
-	Logger     *slog.Logger
-	Chunk      Config
-	EmbedBatch int
-	Timeout    time.Duration
+	Pool              *pgxpool.Pool
+	Files             files.Store
+	Reader            *docreader.Client
+	Models            provider.Store
+	AI                provider.Client
+	Logger            *slog.Logger
+	Chunk             Config
+	EmbedBatch        int
+	Timeout           time.Duration
+	GenerateQuestions bool
 }
 
 func (r Runner) Run(ctx context.Context, job jobs.Job) error {
@@ -302,7 +304,145 @@ func (r Runner) embedDocument(ctx context.Context, job jobs.Job, keepText bool) 
 			}
 		}
 	}
+	qChunks := make([]ChunkInput, len(chunks))
+	for i, c := range chunks {
+		qChunks[i] = ChunkInput{ID: c.id, Text: c.text}
+	}
+	r.syncChunkQuestions(ctx, job, gen, remote, qChunks, keepText)
 	return nil
+}
+
+func (r Runner) syncChunkQuestions(
+	ctx context.Context,
+	job jobs.Job,
+	gen int64,
+	embedRemote provider.Remote,
+	chunks []ChunkInput,
+	reembed bool,
+) {
+	if len(chunks) == 0 {
+		return
+	}
+	if reembed {
+		if r.reembedExistingQuestions(ctx, job, gen, embedRemote) {
+			return
+		}
+	}
+	if !r.GenerateQuestions {
+		return
+	}
+	chatRemote, err := r.Models.Load(ctx, "chat")
+	if err != nil {
+		return
+	}
+	generated := GenerateQuestionsForChunks(
+		ctx,
+		chunks,
+		func(callCtx context.Context, chunkText string) (string, error) {
+			rendered := prompts.Render(prompts.ChunkQuestions, map[string]string{"chunk": chunkText})
+			cctx, cancel := context.WithTimeout(callCtx, r.timeout())
+			defer cancel()
+			start := time.Now()
+			out, usage, err := r.AI.Complete(cctx, chatRemote, "", rendered)
+			status := "ok"
+			if err != nil {
+				status = "error"
+			}
+			provider.RecordModelCall(ctx, r.Pool, r.Logger, provider.CallMeta{
+				RequestID:  job.RequestID,
+				UserID:     job.OwnerID,
+				Kind:       "chat",
+				Model:      chatRemote.Model,
+				ElapsedMS:  int(time.Since(start).Milliseconds()),
+				Usage:      usage,
+				Status:     status,
+				PromptHash: provider.PromptSHA256(rendered),
+			})
+			return out, err
+		},
+		func(callCtx context.Context, texts []string) ([][]float32, error) {
+			vecs, err := r.embedRetry(callCtx, job, embedRemote, texts)
+			if err != nil || len(vecs) != len(texts) {
+				return nil, errors.New("question embed failed")
+			}
+			if embedRemote.Dimension > 0 && len(vecs) > 0 && len(vecs[0]) != embedRemote.Dimension {
+				return nil, errors.New("question embed dimension mismatch")
+			}
+			return vecs, nil
+		},
+	)
+	if len(generated) == 0 {
+		return
+	}
+	for _, gq := range generated {
+		var vecArg any
+		if len(gq.Embedding) > 0 {
+			vecArg = pgvector.NewVector(gq.Embedding)
+		}
+		if _, err := r.Pool.Exec(ctx, `
+			INSERT INTO chunk_questions (id, chunk_id, text, embedding, embedding_generation)
+			VALUES ($1, $2, $3, $4, $5)`,
+			db.MustUUID(db.NewID()), db.MustUUID(gq.ChunkID), gq.Text, vecArg, gen); err != nil {
+			continue
+		}
+		tf := map[string]int{}
+		for _, term := range textutil.Terms(gq.Text) {
+			tf[term]++
+		}
+		for term, count := range tf {
+			_, _ = r.Pool.Exec(ctx, `
+				INSERT INTO chunk_postings (chunk_id, term, field, tf)
+				VALUES ($1, $2, 'question', $3)
+				ON CONFLICT (chunk_id, term, field) DO UPDATE SET tf = chunk_postings.tf + EXCLUDED.tf`,
+				db.MustUUID(gq.ChunkID), term, count)
+		}
+	}
+}
+
+func (r Runner) reembedExistingQuestions(ctx context.Context, job jobs.Job, gen int64, embedRemote provider.Remote) bool {
+	rows, err := r.Pool.Query(ctx, `
+		SELECT q.id::text, q.text
+		FROM chunk_questions q
+		JOIN chunks c ON c.id = q.chunk_id
+		WHERE c.document_id = $1`, db.MustUUID(job.TargetID))
+	if err != nil {
+		return false
+	}
+	type qRow struct{ id, text string }
+	var existing []qRow
+	for rows.Next() {
+		var item qRow
+		if err := rows.Scan(&item.id, &item.text); err != nil {
+			rows.Close()
+			return false
+		}
+		existing = append(existing, item)
+	}
+	rows.Close()
+	if len(existing) == 0 {
+		return false
+	}
+	const batch = 16
+	for start := 0; start < len(existing); start += batch {
+		end := min(start+batch, len(existing))
+		texts := make([]string, end-start)
+		for i := start; i < end; i++ {
+			texts[i-start] = existing[i].text
+		}
+		vecs, err := r.embedRetry(ctx, job, embedRemote, texts)
+		if err != nil || len(vecs) != len(texts) {
+			return true
+		}
+		if embedRemote.Dimension > 0 && len(vecs) > 0 && len(vecs[0]) != embedRemote.Dimension {
+			return true
+		}
+		for i, vec := range vecs {
+			_, _ = r.Pool.Exec(ctx, `
+				UPDATE chunk_questions SET embedding = $2, embedding_generation = $3
+				WHERE id = $1`, db.MustUUID(existing[start+i].id), pgvector.NewVector(vec), gen)
+		}
+	}
+	return true
 }
 
 func (r Runner) embedRetry(ctx context.Context, job jobs.Job, remote provider.Remote, texts []string) ([][]float32, error) {

@@ -8,6 +8,13 @@ import (
 	"yanzhi/server/internal/textutil"
 )
 
+// QuestionSnapshot 表示切块预生成的单条问法及其向量与词频。
+type QuestionSnapshot struct {
+	Text      string
+	Embedding []float32
+	Terms     map[string]int
+}
+
 // ChunkSnapshot 表示内存语料库中某个已就绪切块及其父块上下文。
 type ChunkSnapshot struct {
 	ChunkID             string
@@ -21,6 +28,7 @@ type ChunkSnapshot struct {
 	EmbeddingGeneration int64
 	Terms               map[string]int
 	TermCount           int
+	Questions           []QuestionSnapshot
 }
 
 // ChunkSource 提供作用域收紧后的只读切片快照，保持 retrieval 对 knowledge 零反向依赖。

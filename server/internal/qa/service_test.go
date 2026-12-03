@@ -1226,3 +1226,106 @@ func TestWebSearchSeparationSSRFAndToggleOff(t *testing.T) {
 		t.Fatalf("unexpected mixed persisted turn: %+v", mixedTurn)
 	}
 }
+
+func TestAC1302GeneratedQuestionRecallAndFallback(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	kb := knowledge.NewMemoryStore(nil, nil, nil)
+	qaStore := qa.NewMemoryStore(qa.WithAliveCheck(qa.MemoryAliveChecker(kb)))
+	gw := provider.NewMemoryGateway()
+	graphMem := graph.NewMemoryStore()
+	memCorpus := retrieval.NewMemoryCorpus(qa.MemoryChunkSource(kb))
+	ret := retrieval.NewEngine(memCorpus, gw, retrieval.DefaultSearchConfig(), retrieval.WithQuestionRecaller(memCorpus))
+	svc := qa.NewService(ctx, qaStore, kb, gw, ret, graphMem)
+
+	owner := uuid.NewString()
+	kbItem, err := kb.CreateKB(ctx, owner, "FR12库")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pID := uuid.NewString()
+	_ = seedReadyDoc(t, kb, owner, kbItem.ID, "低秩实验报告", 1,
+		[]knowledge.MemoryParentChunk{{ID: pID, PageStart: 7, Text: "父段落保留完整参数设置与结论。"}},
+		[]knowledge.MemoryChunkInput{
+			{
+				ID:             uuid.NewString(),
+				ParentID:       pID,
+				PageStart:      7,
+				ParagraphIndex: 0,
+				Text:           "Matrix decomposition freezes dense layer tensor parameters.",
+				Embedding:      []float32{0, 1, 0, 0},
+				Questions: []knowledge.MemoryChunkQuestion{
+					{Text: "为什么微调显存占用大幅下降？", Embedding: []float32{1, 0, 0, 0}},
+				},
+			},
+			{
+				ID:             uuid.NewString(),
+				ParentID:       pID,
+				PageStart:      8,
+				ParagraphIndex: 1,
+				Text:           "Gradient checkpointing reduces activation memory usage.",
+				Embedding:      []float32{0, 0, 1, 0},
+			},
+		},
+	)
+
+	gw.EmbedFn = func(_ context.Context, inputs []string) ([][]float32, error) {
+		out := make([][]float32, len(inputs))
+		for i, q := range inputs {
+			if strings.Contains(q, "显存占用") {
+				out[i] = []float32{1, 0, 0, 0}
+			} else {
+				out[i] = []float32{0, 0, 1, 0}
+			}
+		}
+		return out, nil
+	}
+	gw.StreamFn = func(_ context.Context, _ string, _ string, onDelta func(string) error) error {
+		return onDelta("依据原文回答 [[c1]]。")
+	}
+
+	sess, err := svc.CreateSession(ctx, owner, "FR-12会话")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1. Asking via generated question hits Page 7 chunk.
+	h1, err := svc.StartTurn(ctx, owner, sess.ID, "req-fr12-q", qa.AskInput{
+		Question: "为什么微调显存占用大幅下降？",
+		Scope:    knowledge.ScopeInput{Type: "kb", KBID: kbItem.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evts1 := collectEvents(ctx, h1.Stream)
+	var cite1 string
+	for _, e := range evts1 {
+		if e.Name == "citations" {
+			items := decodeEventMap(t, e)["items"].([]any)
+			cite1 = items[0].(map[string]any)["label"].(string)
+		}
+	}
+	if cite1 != "低秩实验报告, 第 7 页" {
+		t.Fatalf("expected Page 7 citation via generated question, got %q", cite1)
+	}
+
+	// 2. Chunk without generated questions still hits via original text/embedding (Page 8).
+	h2, err := svc.StartTurn(ctx, owner, sess.ID, "req-fr12-fallback", qa.AskInput{
+		Question: "activation memory usage",
+		Scope:    knowledge.ScopeInput{Type: "kb", KBID: kbItem.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evts2 := collectEvents(ctx, h2.Stream)
+	var cite2 string
+	for _, e := range evts2 {
+		if e.Name == "citations" {
+			items := decodeEventMap(t, e)["items"].([]any)
+			cite2 = items[0].(map[string]any)["label"].(string)
+		}
+	}
+	if cite2 != "低秩实验报告, 第 8 页" {
+		t.Fatalf("expected Page 8 citation fallback, got %q", cite2)
+	}
+}
