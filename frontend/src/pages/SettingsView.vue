@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { changePassword, getMe } from '../api/endpoints';
+import { changePassword, getMe, resendEmailVerification } from '../api/endpoints';
 import { ApiError } from '../api/http';
 import type { PublicUser } from '../api/types';
-import { useAuth } from '../auth';
+import { setEmailVerified, useAuth } from '../auth';
 import { signOut } from '../lib/logout';
 import { formatBytes } from '../lib/time';
 import { validPassword } from '../lib/validate';
@@ -15,6 +15,9 @@ const { clearSession } = useAuth();
 const user = ref<PublicUser | null>(null);
 const loading = ref(true);
 const loadError = ref('');
+const resending = ref(false);
+const verifyNotice = ref('');
+const verifyError = ref('');
 
 const oldPassword = ref('');
 const newPassword = ref('');
@@ -24,13 +27,37 @@ const pwError = ref('');
 
 onMounted(async () => {
   try {
-    user.value = await getMe();
+    const me = await getMe();
+    user.value = me;
+    setEmailVerified(me.emailVerified);
   } catch (err) {
     loadError.value = err instanceof ApiError ? err.message : '加载个人信息失败';
   } finally {
     loading.value = false;
   }
 });
+
+async function onResendVerification(): Promise<void> {
+  verifyNotice.value = '';
+  verifyError.value = '';
+  resending.value = true;
+  try {
+    const res = await resendEmailVerification();
+    if (res.alreadyVerified && user.value) {
+      user.value = { ...user.value, emailVerified: true };
+      setEmailVerified(true);
+    }
+    if (res.emailDispatched || res.alreadyVerified) {
+      verifyNotice.value = res.message || '验证邮件已发送，请查收邮箱';
+    } else {
+      verifyError.value = res.message || '验证邮件未发出，请稍后重试';
+    }
+  } catch (err) {
+    verifyError.value = err instanceof ApiError ? err.message : '发送验证邮件失败';
+  } finally {
+    resending.value = false;
+  }
+}
 
 async function onChangePassword(): Promise<void> {
   pwError.value = '';
@@ -88,10 +115,28 @@ async function onLogout(): Promise<void> {
           <dt class="muted">角色</dt>
           <dd style="margin: 0">{{ user.role }}</dd>
           <dt class="muted">邮箱状态</dt>
-          <dd style="margin: 0">{{ user.emailVerified ? '已验证' : '未验证' }}</dd>
+          <dd style="margin: 0">
+            <span>{{ user.emailVerified ? '已验证' : '未验证' }}</span>
+            <button
+              v-if="!user.emailVerified"
+              type="button"
+              class="btn btn-sm"
+              style="margin-left: 10px"
+              :disabled="resending"
+              @click="onResendVerification"
+            >
+              {{ resending ? '发送中…' : '重发验证邮件' }}
+            </button>
+          </dd>
           <dt class="muted">已用存储</dt>
           <dd style="margin: 0">{{ formatBytes(user.storageBytes) }} / 2.00 GB</dd>
         </dl>
+        <div v-if="verifyNotice" class="alert alert-info" style="margin-top: 12px; margin-bottom: 0">
+          {{ verifyNotice }}
+        </div>
+        <div v-if="verifyError" class="alert alert-error" style="margin-top: 12px; margin-bottom: 0">
+          {{ verifyError }}
+        </div>
       </section>
 
       <section class="card">

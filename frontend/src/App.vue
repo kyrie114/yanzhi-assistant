@@ -8,7 +8,7 @@ import { signOut } from './lib/logout';
 
 const router = useRouter();
 const route = useRoute();
-const { isAuthenticated, isAdmin, role } = useAuth();
+const { isAuthenticated, isAdmin, emailVerified, role } = useAuth();
 
 const health = ref<HealthStatus | null>(null);
 const loggingOut = ref(false);
@@ -73,6 +73,15 @@ async function onLogout(): Promise<void> {
     </header>
 
     <main class="app-main" :class="{ 'full-width': route.name === 'qa' }">
+      <div
+        v-if="isAuthenticated && !isAdmin && !emailVerified && route.path !== '/verify-email'"
+        class="alert alert-warn"
+        style="margin-bottom: 14px"
+      >
+        当前邮箱尚未完成验证，请查收验证邮件或前往
+        <RouterLink to="/settings">账号设置</RouterLink>
+        重发验证邮件。
+      </div>
       <RouterView />
     </main>
   </div>

@@ -15,8 +15,17 @@ const submitting = ref(false);
 const error = ref('');
 
 const notice = computed(() => {
+  if (route.query.registered === '1' && route.query.mailFailed === '1') {
+    return '账号已创建，验证邮件未发出，请登录后重发。';
+  }
   if (route.query.registered === '1') {
-    return '账号注册成功，请登录。';
+    return '账号注册成功，请查收验证邮件并登录。';
+  }
+  if (route.query.verified === '1') {
+    return '邮箱验证成功，请登录。';
+  }
+  if (route.query.passwordReset === '1') {
+    return '密码已重置，请使用新密码登录。';
   }
   if (route.query.passwordChanged === '1') {
     return '密码已修改，请使用新密码重新登录。';
@@ -99,7 +108,8 @@ async function onSubmit(): Promise<void> {
     </form>
 
     <p class="muted" style="margin: 14px 0 0; text-align: center">
-      还没有账号？<RouterLink to="/register">去注册</RouterLink>
+      <RouterLink to="/forgot-password">忘记密码？</RouterLink>
+      · 还没有账号？<RouterLink to="/register">去注册</RouterLink>
     </p>
   </div>
 </template>

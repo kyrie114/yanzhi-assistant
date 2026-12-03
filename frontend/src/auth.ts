@@ -65,6 +65,18 @@ export function clearSession(): void {
   writeStoredSession(null);
 }
 
+export function setEmailVerified(verified: boolean): void {
+  if (!sessionRef.value || sessionRef.value.emailVerified === verified) {
+    return;
+  }
+  const next: AuthSession = {
+    ...sessionRef.value,
+    emailVerified: verified,
+  };
+  sessionRef.value = next;
+  writeStoredSession(next);
+}
+
 export function defaultHomePath(role: UserRole | null | undefined): string {
   if (role === '系统管理员') {
     return '/admin/models';
@@ -79,13 +91,16 @@ export function useAuth() {
   const session = readonly(sessionRef);
   const isAuthenticated = computed(() => sessionRef.value !== null);
   const isAdmin = computed(() => sessionRef.value?.role === '系统管理员');
+  const emailVerified = computed(() => sessionRef.value?.emailVerified ?? true);
   const role = computed(() => sessionRef.value?.role ?? null);
   return {
     session,
     isAuthenticated,
     isAdmin,
+    emailVerified,
     role,
     setSession,
+    setEmailVerified,
     clearSession,
   };
 }

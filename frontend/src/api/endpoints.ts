@@ -18,6 +18,7 @@ import {
   parseDocPage,
   parseDocumentNote,
   parseDocumentNoteResponse,
+  parseEmailDispatchResult,
   parseFAQItem,
   parseFAQList,
   parseGraphEdgeDetail,
@@ -30,12 +31,14 @@ import {
   parseKB,
   parseKBList,
   parseLoginResult,
+  parseMessageResult,
   parseModelConfig,
   parseModelConfigList,
   parseNoteDraft,
   parseNoteVersionList,
   parseProbeResult,
   parsePublicUser,
+  parseRegisterResult,
   parseQASession,
   parseQASessionPage,
   parseReadingPage,
@@ -57,6 +60,7 @@ import {
   type CitationStyle,
   type Doc,
   type DocumentNote,
+  type EmailDispatchResult,
   type FAQItem,
   type GBTVersion,
   type GraphEdgeDetail,
@@ -69,6 +73,7 @@ import {
   type HealthStatus,
   type KB,
   type LoginResult,
+  type MessageResult,
   type ModelConfig,
   type ModelKind,
   type NoteDraft,
@@ -77,6 +82,7 @@ import {
   type PageResult,
   type ProbeResult,
   type PublicUser,
+  type RegisterResult,
   type QAScope,
   type QASession,
   type ReadingPage,
@@ -95,10 +101,43 @@ export function getHealth(): Promise<HealthStatus> {
   return request('/api/v1/health', parseHealthStatus, { skipAuth: true, skipAuthRedirect: true });
 }
 
-export function register(input: { email: string; name: string; password: string }): Promise<PublicUser> {
-  return request('/api/v1/auth/register', parsePublicUser, {
+export function register(input: { email: string; name: string; password: string }): Promise<RegisterResult> {
+  return request('/api/v1/auth/register', parseRegisterResult, {
     method: 'POST',
     body: input,
+    skipAuth: true,
+    skipAuthRedirect: true,
+  });
+}
+
+export function resendEmailVerification(): Promise<EmailDispatchResult> {
+  return request('/api/v1/auth/email-verifications', parseEmailDispatchResult, {
+    method: 'POST',
+  });
+}
+
+export function confirmEmailVerification(token: string): Promise<MessageResult> {
+  return request('/api/v1/auth/email-verifications/confirm', parseMessageResult, {
+    method: 'POST',
+    body: { token },
+    skipAuth: true,
+    skipAuthRedirect: true,
+  });
+}
+
+export function requestPasswordReset(email: string): Promise<MessageResult> {
+  return request('/api/v1/auth/password-resets', parseMessageResult, {
+    method: 'POST',
+    body: { email },
+    skipAuth: true,
+    skipAuthRedirect: true,
+  });
+}
+
+export function confirmPasswordReset(token: string, newPassword: string): Promise<MessageResult> {
+  return request('/api/v1/auth/password-resets/confirm', parseMessageResult, {
+    method: 'POST',
+    body: { token, new_password: newPassword },
     skipAuth: true,
     skipAuthRedirect: true,
   });

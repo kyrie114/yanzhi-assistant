@@ -25,6 +25,21 @@ export interface PublicUser {
   storageBytes: number;
 }
 
+export interface RegisterResult extends PublicUser {
+  emailDispatched?: boolean;
+  message?: string;
+}
+
+export interface EmailDispatchResult {
+  alreadyVerified: boolean;
+  emailDispatched: boolean;
+  message: string;
+}
+
+export interface MessageResult {
+  message: string;
+}
+
 export interface HealthStatus {
   status: string;
   docreader: string;
@@ -614,6 +629,33 @@ export function parsePublicUser(raw: unknown): PublicUser {
     role: roleVal,
     emailVerified: optBoolean(obj, 'email_verified', false),
     storageBytes: optNumber(obj, 'storage_bytes', 0),
+  };
+}
+
+export function parseRegisterResult(raw: unknown): RegisterResult {
+  const obj = expectRecord(raw, 'RegisterResult');
+  const base = parsePublicUser(obj);
+  const message = optString(obj, 'message', '');
+  return {
+    ...base,
+    ...(typeof obj.email_dispatched === 'boolean' ? { emailDispatched: obj.email_dispatched } : {}),
+    ...(message ? { message } : {}),
+  };
+}
+
+export function parseEmailDispatchResult(raw: unknown): EmailDispatchResult {
+  const obj = expectRecord(raw, 'EmailDispatchResult');
+  return {
+    alreadyVerified: optBoolean(obj, 'already_verified', false),
+    emailDispatched: optBoolean(obj, 'email_dispatched', false),
+    message: optString(obj, 'message', ''),
+  };
+}
+
+export function parseMessageResult(raw: unknown): MessageResult {
+  const obj = expectRecord(raw, 'MessageResult');
+  return {
+    message: optString(obj, 'message', ''),
   };
 }
 

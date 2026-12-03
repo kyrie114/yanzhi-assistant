@@ -33,8 +33,14 @@ async function onSubmit(): Promise<void> {
 
   submitting.value = true;
   try {
-    await register({ email: cleanEmail, name: cleanName, password: password.value });
-    await router.push({ path: '/login', query: { registered: '1' } });
+    const res = await register({ email: cleanEmail, name: cleanName, password: password.value });
+    await router.push({
+      path: '/login',
+      query: {
+        registered: '1',
+        ...(res.emailDispatched === false ? { mailFailed: '1' } : {}),
+      },
+    });
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '注册失败，请稍后重试';
   } finally {

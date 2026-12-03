@@ -28,6 +28,23 @@ const routes: RouteRecordRaw[] = [
     meta: { guestOnly: true },
   },
   {
+    path: '/verify-email',
+    name: 'verify-email',
+    component: () => import('./pages/VerifyEmailView.vue'),
+  },
+  {
+    path: '/forgot-password',
+    name: 'forgot-password',
+    component: () => import('./pages/ForgotPasswordView.vue'),
+    meta: { guestOnly: true },
+  },
+  {
+    path: '/reset-password',
+    name: 'reset-password',
+    component: () => import('./pages/ResetPasswordView.vue'),
+    meta: { guestOnly: true },
+  },
+  {
     path: '/kbs',
     name: 'kbs',
     component: () => import('./pages/KBsView.vue'),
