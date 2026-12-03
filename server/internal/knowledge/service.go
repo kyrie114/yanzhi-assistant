@@ -44,28 +44,30 @@ type Tag struct {
 }
 
 type Doc struct {
-	ID               string   `json:"id"`
-	KBID             string   `json:"kb_id"`
-	Title            string   `json:"title"`
-	Status           string   `json:"status"`
-	GraphStatus      any      `json:"graph_status"`
-	Year             *int     `json:"year"`
-	Authors          []string `json:"authors"`
-	Tags             []Tag    `json:"tags"`
-	FailureReason    *string  `json:"failure_reason"`
-	SkippedPages     []int    `json:"skipped_pages"`
-	RelativePath     *string  `json:"relative_path"`
-	Venue            *string  `json:"venue,omitempty"`
-	Volume           *string  `json:"volume,omitempty"`
-	Issue            *string  `json:"issue,omitempty"`
-	Pages            *string  `json:"pages,omitempty"`
+	ID               string            `json:"id"`
+	KBID             string            `json:"kb_id"`
+	SourceType       string            `json:"source_type,omitempty"`
+	Title            string            `json:"title"`
+	Status           string            `json:"status"`
+	GraphStatus      any               `json:"graph_status"`
+	Year             *int              `json:"year"`
+	Authors          []string          `json:"authors"`
+	Tags             []Tag             `json:"tags"`
+	FailureReason    *string           `json:"failure_reason"`
+	SkippedPages     []int             `json:"skipped_pages"`
+	RelativePath     *string           `json:"relative_path"`
+	SourceURL        *string           `json:"source_url,omitempty"`
+	Venue            *string           `json:"venue,omitempty"`
+	Volume           *string           `json:"volume,omitempty"`
+	Issue            *string           `json:"issue,omitempty"`
+	Pages            *string           `json:"pages,omitempty"`
 	DOI              *string           `json:"doi,omitempty"`
 	ExtraMeta        map[string]string `json:"extra_meta,omitempty"`
 	PageCount        *int              `json:"page_count,omitempty"`
-	HasPhysicalPages *bool    `json:"has_physical_pages,omitempty"`
-	ManualRetryCount *int     `json:"manual_retry_count,omitempty"`
-	SizeBytes        *int64   `json:"size_bytes,omitempty"`
-	CreatedAt        string   `json:"created_at,omitempty"`
+	HasPhysicalPages *bool             `json:"has_physical_pages,omitempty"`
+	ManualRetryCount *int              `json:"manual_retry_count,omitempty"`
+	SizeBytes        *int64            `json:"size_bytes,omitempty"`
+	CreatedAt        string            `json:"created_at,omitempty"`
 }
 
 type UploadMeta struct {
@@ -398,8 +400,8 @@ func (s Service) ListDocs(ctx context.Context, owner, kbID, q string, tagIDs []s
 		pattern = "%" + likeEscape(strings.ToLower(strings.TrimSpace(q))) + "%"
 	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT d.id::text, d.kb_id::text, d.title, d.status, d.graph_status, d.year, d.authors,
-		       d.failure_reason, d.skipped_pages, d.relative_path, d.created_at,
+		SELECT d.id::text, d.kb_id::text, d.source_type, d.title, d.status, d.graph_status, d.year, d.authors,
+		       d.failure_reason, d.skipped_pages, d.relative_path, d.source_url, d.created_at,
 		       COALESCE((SELECT json_agg(json_build_object('id', t.id::text, 'name', t.name))
 		                 FROM document_tags dt JOIN tags t ON t.id = dt.tag_id WHERE dt.document_id = d.id), '[]')
 		FROM documents d
@@ -439,8 +441,8 @@ func (s Service) ListDocs(ctx context.Context, owner, kbID, q string, tagIDs []s
 
 func (s Service) GetDoc(ctx context.Context, owner, id string) (Doc, error) {
 	row := s.Pool.QueryRow(ctx, `
-		SELECT d.id::text, d.kb_id::text, d.title, d.status, d.graph_status, d.year, d.authors,
-		       d.failure_reason, d.skipped_pages, d.relative_path, d.created_at,
+		SELECT d.id::text, d.kb_id::text, d.source_type, d.title, d.status, d.graph_status, d.year, d.authors,
+		       d.failure_reason, d.skipped_pages, d.relative_path, d.source_url, d.created_at,
 		       COALESCE((SELECT json_agg(json_build_object('id', t.id::text, 'name', t.name))
 		                 FROM document_tags dt JOIN tags t ON t.id = dt.tag_id WHERE dt.document_id = d.id), '[]'),
 		       d.venue, d.volume, d.issue, d.pages, d.doi, d.extra_meta, d.page_count, d.has_physical_pages,
@@ -891,8 +893,8 @@ func scanDoc(row scanner, detail bool) (Doc, error) {
 		var physical bool
 		var retries int
 		var size int64
-		err = row.Scan(&doc.ID, &doc.KBID, &doc.Title, &status, &graph, &doc.Year, &authorsJSON,
-			&doc.FailureReason, &skipped, &doc.RelativePath, &createdAt, &tagsJSON,
+		err = row.Scan(&doc.ID, &doc.KBID, &doc.SourceType, &doc.Title, &status, &graph, &doc.Year, &authorsJSON,
+			&doc.FailureReason, &skipped, &doc.RelativePath, &doc.SourceURL, &createdAt, &tagsJSON,
 			&venue, &volume, &issue, &pages, &doi, &extraJSON, &pageCount, &physical, &retries, &size)
 		doc.Venue, doc.Volume, doc.Issue, doc.Pages, doc.DOI = venue, volume, issue, pages, doi
 		if len(extraJSON) > 0 {
@@ -906,8 +908,8 @@ func scanDoc(row scanner, detail bool) (Doc, error) {
 		doc.ManualRetryCount = &retries
 		doc.SizeBytes = &size
 	} else {
-		err = row.Scan(&doc.ID, &doc.KBID, &doc.Title, &status, &graph, &doc.Year, &authorsJSON,
-			&doc.FailureReason, &skipped, &doc.RelativePath, &createdAt, &tagsJSON)
+		err = row.Scan(&doc.ID, &doc.KBID, &doc.SourceType, &doc.Title, &status, &graph, &doc.Year, &authorsJSON,
+			&doc.FailureReason, &skipped, &doc.RelativePath, &doc.SourceURL, &createdAt, &tagsJSON)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Doc{}, apperr.ErrNotFound

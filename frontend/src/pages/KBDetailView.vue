@@ -6,6 +6,9 @@ import {
   deleteFAQ,
   exportCitations,
   getKB,
+  importFile,
+  importText,
+  importURL,
   listDocuments,
   listKBFAQs,
   listTags,
@@ -26,9 +29,17 @@ import IngestStatus from '../components/IngestStatus.vue';
 import TagManager from '../components/TagManager.vue';
 import { downloadTextFile, formatMissingCitation } from '../lib/citation';
 import { formatLineList, parseLineList } from '../lib/faq';
+import {
+  deriveTitleFromFileName,
+  sourceTypeLabel,
+  summarizeFolderImport,
+  SUPPORTED_IMPORT_ACCEPT,
+  validateImportFile,
+  type FolderImportOutcome,
+} from '../lib/imports';
 import { needsPolling } from '../lib/status';
 import { formatBeijingTime } from '../lib/time';
-import { parseOptionalInt, validatePDFFile } from '../lib/validate';
+import { parseOptionalInt } from '../lib/validate';
 
 const route = useRoute();
 const kbId = computed(() => String(route.params.kbId ?? ''));
@@ -54,6 +65,9 @@ function tagQuery(ids: string[]): { tag_id: string[] } | Record<string, never> {
 const loading = ref(true);
 const loadError = ref('');
 
+type ImportTab = 'file' | 'folder' | 'url' | 'text';
+const importTab = ref<ImportTab>('file');
+
 const fileInput = ref<HTMLInputElement | null>(null);
 const selectedFile = ref<File | null>(null);
 const uploadTitle = ref('');
@@ -64,6 +78,23 @@ const uploading = ref(false);
 const uploadError = ref('');
 const duplicateDocId = ref<string | null>(null);
 const uploadSuccess = ref('');
+
+const folderInput = ref<HTMLInputElement | null>(null);
+const folderFiles = ref<File[]>([]);
+const folderUploading = ref(false);
+const folderOutcomes = ref<FolderImportOutcome[]>([]);
+
+const importUrlValue = ref('');
+const importUrlTitle = ref('');
+const importUrlSubmitting = ref(false);
+
+const manualTextTitle = ref('');
+const manualTextBody = ref('');
+const manualTextSubmitting = ref(false);
+
+const selectedFileIsPDF = computed(
+  () => selectedFile.value !== null && selectedFile.value.name.trim().toLowerCase().endsWith('.pdf'),
+);
 
 let pollTimer: number | null = null;
 let pollInFlight = false;
@@ -171,7 +202,7 @@ function onFileChange(event: Event): void {
   duplicateDocId.value = null;
   uploadSuccess.value = '';
   if (file && !uploadTitle.value.trim()) {
-    uploadTitle.value = file.name.replace(/\.pdf$/i, '');
+    uploadTitle.value = deriveTitleFromFileName(file.name);
   }
 }
 
@@ -180,7 +211,7 @@ async function onUpload(): Promise<void> {
   duplicateDocId.value = null;
   uploadSuccess.value = '';
 
-  const fileErr = validatePDFFile(selectedFile.value);
+  const fileErr = validateImportFile(selectedFile.value);
   if (fileErr) {
     uploadError.value = fileErr;
     return;
@@ -210,13 +241,18 @@ async function onUpload(): Promise<void> {
 
   uploading.value = true;
   try {
-    const created = await uploadDocument(kbId.value, {
-      file,
-      title,
-      authors,
-      year,
-      venue: uploadVenue.value,
-    });
+    const created = selectedFileIsPDF.value
+      ? await uploadDocument(kbId.value, {
+          file,
+          title,
+          authors,
+          year,
+          venue: uploadVenue.value,
+        })
+      : await importFile(kbId.value, {
+          file,
+          title,
+        });
     uploadSuccess.value = `已提交资料「${created.title}」（当前状态：${created.status}）`;
     selectedFile.value = null;
     uploadTitle.value = '';
@@ -240,6 +276,142 @@ async function onUpload(): Promise<void> {
     }
   } finally {
     uploading.value = false;
+  }
+}
+
+function onFolderChange(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  folderFiles.value = Array.from(input.files ?? []);
+  folderOutcomes.value = [];
+  uploadError.value = '';
+  duplicateDocId.value = null;
+  uploadSuccess.value = '';
+}
+
+async function onFolderUpload(): Promise<void> {
+  uploadError.value = '';
+  duplicateDocId.value = null;
+  uploadSuccess.value = '';
+  if (folderFiles.value.length === 0) {
+    uploadError.value = '请先选择包含资料的文件夹';
+    return;
+  }
+  folderUploading.value = true;
+  const outcomes: FolderImportOutcome[] = [];
+  const batchId = `folder-${Date.now()}`;
+  try {
+    for (const file of folderFiles.value) {
+      const relPath =
+        (file as File & { webkitRelativePath?: string }).webkitRelativePath?.trim() || file.name;
+      const errMsg = validateImportFile(file);
+      if (errMsg) {
+        outcomes.push({ relativePath: relPath, ok: false, message: errMsg });
+        continue;
+      }
+      try {
+        const created = await importFile(kbId.value, {
+          file,
+          title: deriveTitleFromFileName(file.name),
+          relativePath: relPath,
+          folderBatchId: batchId,
+        });
+        outcomes.push({
+          relativePath: relPath,
+          ok: true,
+          message: `已提交（${created.status}）`,
+          documentId: created.id,
+        });
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.message : '导入失败';
+        outcomes.push({ relativePath: relPath, ok: false, message: msg });
+      }
+    }
+    folderOutcomes.value = outcomes;
+    const summary = summarizeFolderImport(outcomes);
+    uploadSuccess.value = `文件夹共 ${summary.total} 个文件：成功 ${summary.succeeded}，跳过/失败 ${summary.failed}`;
+    if (summary.succeeded > 0) {
+      page.value = 1;
+      await fetchDocuments(false);
+      kb.value = await getKB(kbId.value);
+    }
+    if (folderInput.value) {
+      folderInput.value.value = '';
+    }
+    folderFiles.value = [];
+  } finally {
+    folderUploading.value = false;
+  }
+}
+
+async function onImportURL(): Promise<void> {
+  uploadError.value = '';
+  duplicateDocId.value = null;
+  uploadSuccess.value = '';
+  const url = importUrlValue.value.trim();
+  if (!url) {
+    uploadError.value = '请输入公开的 http:// 或 https:// 网页地址';
+    return;
+  }
+  importUrlSubmitting.value = true;
+  try {
+    const created = await importURL(kbId.value, {
+      url,
+      title: importUrlTitle.value,
+    });
+    uploadSuccess.value =
+      created.status === '失败'
+        ? `网页抓取失败：${created.failureReason ?? '无法访问'}`
+        : `已提交网页资料「${created.title}」（当前状态：${created.status}）`;
+    if (created.status === '失败' && created.failureReason) {
+      uploadError.value = created.failureReason;
+      uploadSuccess.value = '';
+    }
+    importUrlValue.value = '';
+    importUrlTitle.value = '';
+    page.value = 1;
+    await fetchDocuments(false);
+    kb.value = await getKB(kbId.value);
+  } catch (err) {
+    uploadError.value = err instanceof ApiError ? err.message : '网页导入失败';
+  } finally {
+    importUrlSubmitting.value = false;
+  }
+}
+
+async function onImportText(): Promise<void> {
+  uploadError.value = '';
+  duplicateDocId.value = null;
+  uploadSuccess.value = '';
+  const title = manualTextTitle.value.trim();
+  const text = manualTextBody.value.trim();
+  if (!title || Array.from(title).length > 500) {
+    uploadError.value = '题名不能为空，且不超过 500 个字符';
+    return;
+  }
+  if (!text) {
+    uploadError.value = '请输入正文内容';
+    return;
+  }
+  manualTextSubmitting.value = true;
+  try {
+    const created = await importText(kbId.value, { title, text });
+    uploadSuccess.value = `已保存手工资料「${created.title}」（当前状态：${created.status}）`;
+    manualTextTitle.value = '';
+    manualTextBody.value = '';
+    page.value = 1;
+    await fetchDocuments(false);
+    kb.value = await getKB(kbId.value);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      uploadError.value = err.message;
+      if (err.code === 'DUPLICATE_DOCUMENT' && typeof err.details.document_id === 'string') {
+        duplicateDocId.value = err.details.document_id;
+      }
+    } else {
+      uploadError.value = '保存手工资料失败';
+    }
+  } finally {
+    manualTextSubmitting.value = false;
   }
 }
 
@@ -481,9 +653,45 @@ onBeforeUnmount(() => {
 
     <div class="grid-2">
       <section class="card">
-        <h2 class="card-title">上传 PDF 资料</h2>
+        <div class="page-head" style="margin-bottom: 10px">
+          <h2 class="card-title" style="margin: 0">导入资料</h2>
+          <div class="form-inline" style="gap: 6px; flex-wrap: wrap">
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="{ 'btn-primary': importTab === 'file' }"
+              @click="importTab = 'file'"
+            >
+              文件上传
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="{ 'btn-primary': importTab === 'folder' }"
+              @click="importTab = 'folder'"
+            >
+              文件夹上传
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="{ 'btn-primary': importTab === 'url' }"
+              @click="importTab = 'url'"
+            >
+              网页导入
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="{ 'btn-primary': importTab === 'text' }"
+              @click="importTab = 'text'"
+            >
+              手工录入
+            </button>
+          </div>
+        </div>
         <div class="alert alert-info">
-          提示：上传的资料内容将发送至系统配置的模型服务，用于文档解析、向量化索引与问答检索。单文件不超过 50 MB、300 页。
+          支持 PDF、docx、pptx、xlsx、csv、epub、html、md、txt、图片及常见录音；单文件不超过 50 MB。无 PDF 页码的资料在问答与要点中统一标注「第 1 页」。
         </div>
 
         <div v-if="uploadError" class="alert alert-error">
@@ -494,14 +702,14 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="uploadSuccess" class="alert alert-success">{{ uploadSuccess }}</div>
 
-        <form @submit.prevent="onUpload">
+        <form v-if="importTab === 'file'" @submit.prevent="onUpload">
           <div class="form-row">
-            <label for="pdf-file">选择 PDF 文件</label>
+            <label for="pdf-file">选择文件（PDF / 文档 / 表格 / 图片 / 录音）</label>
             <input
               id="pdf-file"
               ref="fileInput"
               type="file"
-              accept=".pdf,application/pdf"
+              :accept="SUPPORTED_IMPORT_ACCEPT"
               :disabled="uploading"
               @change="onFileChange"
             />
@@ -519,46 +727,134 @@ onBeforeUnmount(() => {
             />
           </div>
 
-          <div class="form-row">
-            <label for="doc-authors">作者（可选，多个作者用逗号分隔）</label>
-            <input
-              id="doc-authors"
-              v-model="uploadAuthors"
-              class="input"
-              placeholder="例如：张三, 李四"
-              :disabled="uploading"
-            />
-          </div>
-
-          <div class="form-inline">
-            <div class="form-row" style="flex: 1; min-width: 120px">
-              <label for="doc-year">年份（可选）</label>
+          <template v-if="selectedFileIsPDF">
+            <div class="form-row">
+              <label for="doc-authors">作者（可选，多个作者用逗号分隔）</label>
               <input
-                id="doc-year"
-                v-model="uploadYear"
+                id="doc-authors"
+                v-model="uploadAuthors"
                 class="input"
-                type="number"
-                min="0"
-                max="3000"
-                placeholder="2026"
+                placeholder="例如：张三, 李四"
                 :disabled="uploading"
               />
             </div>
 
-            <div class="form-row" style="flex: 2; min-width: 180px">
-              <label for="doc-venue">期刊 / 会议（可选）</label>
-              <input
-                id="doc-venue"
-                v-model="uploadVenue"
-                class="input"
-                placeholder="例如：ACL / NeurIPS"
-                :disabled="uploading"
-              />
+            <div class="form-inline">
+              <div class="form-row" style="flex: 1; min-width: 120px">
+                <label for="doc-year">年份（可选）</label>
+                <input
+                  id="doc-year"
+                  v-model="uploadYear"
+                  class="input"
+                  type="number"
+                  min="0"
+                  max="3000"
+                  placeholder="2026"
+                  :disabled="uploading"
+                />
+              </div>
+
+              <div class="form-row" style="flex: 2; min-width: 180px">
+                <label for="doc-venue">期刊 / 会议（可选）</label>
+                <input
+                  id="doc-venue"
+                  v-model="uploadVenue"
+                  class="input"
+                  placeholder="例如：ACL / NeurIPS"
+                  :disabled="uploading"
+                />
+              </div>
             </div>
-          </div>
+          </template>
 
           <button type="submit" class="btn btn-primary" :disabled="uploading">
-            {{ uploading ? '正在上传…' : '上传 PDF' }}
+            {{ uploading ? '正在上传…' : '提交资料' }}
+          </button>
+        </form>
+
+        <form v-else-if="importTab === 'folder'" @submit.prevent="onFolderUpload">
+          <div class="form-row">
+            <label for="folder-input">选择文件夹（保留相对路径，超 50 MB 文件将单独跳过）</label>
+            <input
+              id="folder-input"
+              ref="folderInput"
+              type="file"
+              webkitdirectory
+              multiple
+              :disabled="folderUploading"
+              @change="onFolderChange"
+            />
+          </div>
+          <div v-if="folderFiles.length > 0" class="muted" style="margin-bottom: 10px">
+            已选中 {{ folderFiles.length }} 个文件
+          </div>
+          <button type="submit" class="btn btn-primary" :disabled="folderUploading || folderFiles.length === 0">
+            {{ folderUploading ? '正在批量导入…' : '开始导入文件夹' }}
+          </button>
+          <ul v-if="folderOutcomes.length > 0" style="margin-top: 10px; padding-left: 18px; font-size: 13px">
+            <li
+              v-for="item in folderOutcomes"
+              :key="item.relativePath"
+              :style="{ color: item.ok ? 'var(--text)' : 'var(--danger)' }"
+            >
+              <code>{{ item.relativePath }}</code> — {{ item.message }}
+            </li>
+          </ul>
+        </form>
+
+        <form v-else-if="importTab === 'url'" @submit.prevent="onImportURL">
+          <div class="form-row">
+            <label for="import-url">公开网页地址（http:// 或 https://）</label>
+            <input
+              id="import-url"
+              v-model="importUrlValue"
+              class="input"
+              type="url"
+              placeholder="https://example.org/paper.html"
+              :disabled="importUrlSubmitting"
+            />
+          </div>
+          <div class="form-row">
+            <label for="import-url-title">标题（可选，留空自动从地址提取）</label>
+            <input
+              id="import-url-title"
+              v-model="importUrlTitle"
+              class="input"
+              maxlength="500"
+              placeholder="网页资料标题"
+              :disabled="importUrlSubmitting"
+            />
+          </div>
+          <button type="submit" class="btn btn-primary" :disabled="importUrlSubmitting">
+            {{ importUrlSubmitting ? '正在抓取…' : '抓取并导入网页' }}
+          </button>
+        </form>
+
+        <form v-else @submit.prevent="onImportText">
+          <div class="form-row">
+            <label for="manual-title">资料题名（必填）</label>
+            <input
+              id="manual-title"
+              v-model="manualTextTitle"
+              class="input"
+              maxlength="500"
+              placeholder="例如：实验记录"
+              :disabled="manualTextSubmitting"
+            />
+          </div>
+          <div class="form-row">
+            <label for="manual-body">手工录入正文（必填）</label>
+            <textarea
+              id="manual-body"
+              v-model="manualTextBody"
+              class="textarea"
+              rows="5"
+              placeholder="输入笔记、实验观察或摘录内容…"
+              :disabled="manualTextSubmitting"
+            />
+          </div>
+          <button type="submit" class="btn btn-primary" :disabled="manualTextSubmitting">
+            {{ manualTextSubmitting ? '正在保存…' : '保存录入内容' }}
           </button>
         </form>
       </section>
@@ -691,9 +987,17 @@ onBeforeUnmount(() => {
                 />
               </td>
               <td>
-                <RouterLink :to="`/documents/${doc.id}`" style="font-weight: 600">
-                  {{ doc.title }}
-                </RouterLink>
+                <div class="form-inline" style="gap: 6px; flex-wrap: wrap">
+                  <RouterLink :to="`/documents/${doc.id}`" style="font-weight: 600">
+                    {{ doc.title }}
+                  </RouterLink>
+                  <span v-if="doc.sourceType && doc.sourceType !== 'pdf'" class="badge">
+                    {{ sourceTypeLabel(doc.sourceType) }}
+                  </span>
+                </div>
+                <div v-if="doc.relativePath" class="muted" style="font-size: 12px">
+                  路径：{{ doc.relativePath }}
+                </div>
                 <div v-if="doc.authors.length > 0 || doc.year" class="muted" style="font-size: 12px">
                   {{ doc.authors.join('、') }}
                   <span v-if="doc.year">（{{ doc.year }}）</span>

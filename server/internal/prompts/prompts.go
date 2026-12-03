@@ -29,6 +29,12 @@ var ResearchAnswer string
 //go:embed chunk_questions.txt
 var ChunkQuestions string
 
+//go:embed vision_ocr.txt
+var VisionOCR string
+
+//go:embed vision_describe.txt
+var VisionDescribe string
+
 // Render 只替换模板里原有的 {key}。资料正文里的花括号不会再被扫描，避免死循环。
 func Render(tmpl string, vars map[string]string) string {
 	var b []byte

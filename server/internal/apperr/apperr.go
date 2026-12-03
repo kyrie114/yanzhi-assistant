@@ -53,17 +53,20 @@ var (
 	ErrStreamClosed    = New("STREAM_CLOSED", "生成已结束，请从会话记录查看")
 	ErrMailDown        = New("MAIL_UNAVAILABLE", "邮件服务暂时不可用，请稍后再试")
 	ErrDocreaderDown   = New("DOCREADER_UNAVAILABLE", "文档解析服务暂不可用")
+	ErrUnsafeURL       = New("UNSAFE_URL", "这个地址不能抓取")
 )
 
 const (
-	MsgNoEvidence   = "知识库中未找到相关依据"
-	MsgInterrupted  = "处理中断，请重试"
-	MsgEmbedDown    = "向量化服务暂不可用"
-	MsgRecognize    = "识别未成功"
-	MsgCorrupted    = "文件已损坏"
-	MsgEncrypted    = "文件已加密，无法解析"
-	MsgDocreader    = "文档解析服务暂不可用"
-	QuotaBytes      = int64(2147483648)
+	MsgNoEvidence     = "知识库中未找到相关依据"
+	MsgInterrupted    = "处理中断，请重试"
+	MsgEmbedDown      = "向量化服务暂不可用"
+	MsgRecognize      = "识别未成功"
+	MsgCorrupted      = "文件已损坏"
+	MsgEncrypted      = "文件已加密，无法解析"
+	MsgDocreader      = "文档解析服务暂不可用"
+	MsgWebFetchFailed = "网页抓取失败"
+	MsgTranscribeFailed = "录音转写失败"
+	QuotaBytes        = int64(2147483648)
 	MaxUploadBytes  = int64(52428800)
 	MaxPDFPages     = 300
 )

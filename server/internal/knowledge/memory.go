@@ -103,6 +103,7 @@ type docRecord struct {
 	GraphStatus      *string
 	SkippedPages     []int
 	RelativePath     *string
+	SourceURL        *string
 	SHA256           string
 	CancelRequested  bool
 	CreatedAt        time.Time
@@ -145,6 +146,7 @@ type MemoryStore struct {
 	chunks       map[string]chunkRecord
 	docChunks    map[string][]string
 	docParents   map[string][]string
+	docTables    map[string][]MemoryTableSchema
 	revisions    map[string][]chunkRevisionRecord
 }
 
@@ -172,6 +174,7 @@ func NewMemoryStore(users UserStorageCoordinator, blobs BlobStore, clk clock.Clo
 		chunks:          make(map[string]chunkRecord),
 		docChunks:       make(map[string][]string),
 		docParents:      make(map[string][]string),
+		docTables:       make(map[string][]MemoryTableSchema),
 		revisions:       make(map[string][]chunkRevisionRecord),
 	}
 }
@@ -208,15 +211,21 @@ func (m *MemoryStore) releaseStorage(userID string, delta int64) error {
 }
 
 func (m *MemoryStore) toDoc(r docRecord, detail bool) Doc {
+	sourceType := r.SourceType
+	if sourceType == "" {
+		sourceType = "pdf"
+	}
 	doc := Doc{
 		ID:            r.ID,
 		KBID:          r.KBID,
+		SourceType:    sourceType,
 		Title:         r.Title,
 		Status:        identity.DocStatusLabel(r.Status),
 		Year:          r.Year,
 		Authors:       r.Authors,
 		FailureReason: r.FailureReason,
 		RelativePath:  r.RelativePath,
+		SourceURL:     r.SourceURL,
 		CreatedAt:     clock.Format(r.CreatedAt),
 	}
 	if doc.Authors == nil {

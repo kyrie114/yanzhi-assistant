@@ -2,8 +2,10 @@ package ingest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,8 +24,10 @@ type Runner struct {
 	Pool              *pgxpool.Pool
 	Files             files.Store
 	Reader            *docreader.Client
+	Parser            DocumentParser
 	Models            provider.Store
 	AI                provider.Client
+	WebClient         *http.Client
 	Logger            *slog.Logger
 	Chunk             Config
 	EmbedBatch        int
@@ -39,27 +43,59 @@ func (r Runner) Reembed(ctx context.Context, job jobs.Job) error {
 	return r.ingest(ctx, job, true)
 }
 
+func (r Runner) docParser() DocumentParser {
+	if r.Parser != nil {
+		return r.Parser
+	}
+	return r.Reader
+}
+
 func (r Runner) ingest(ctx context.Context, job jobs.Job, reembed bool) error {
 	if reembed {
 		return r.reembed(ctx, job)
 	}
 	_ = jobs.Stage(ctx, r.Pool, job.ID, "fetch", "running")
-	var key string
-	err := r.Pool.QueryRow(ctx, `SELECT COALESCE(storage_key, '') FROM documents WHERE id = $1`, db.MustUUID(job.TargetID)).Scan(&key)
+	var key, sourceType, sourceURL, title, relPath string
+	err := r.Pool.QueryRow(ctx, `
+		SELECT COALESCE(storage_key, ''), COALESCE(source_type, 'pdf'), COALESCE(source_url, ''), title, COALESCE(relative_path, '')
+		FROM documents WHERE id = $1`, db.MustUUID(job.TargetID)).Scan(&key, &sourceType, &sourceURL, &title, &relPath)
 	if err != nil {
 		return r.fail(ctx, job, apperr.MsgCorrupted)
 	}
-	data, err := r.Files.Get(key)
-	if err != nil {
-		_ = jobs.Stage(ctx, r.Pool, job.ID, "fetch", "failed")
-		return r.fail(ctx, job, apperr.MsgCorrupted)
+	var data []byte
+	if sourceType == "url" {
+		data, err = FetchWebPage(ctx, sourceURL, r.WebClient)
+		if err != nil {
+			_ = jobs.Stage(ctx, r.Pool, job.ID, "fetch", "failed")
+			return r.fail(ctx, job, err.Error())
+		}
+	} else {
+		data, err = r.Files.Get(key)
+		if err != nil {
+			_ = jobs.Stage(ctx, r.Pool, job.ID, "fetch", "failed")
+			return r.fail(ctx, job, apperr.MsgCorrupted)
+		}
 	}
 	_ = jobs.Stage(ctx, r.Pool, job.ID, "fetch", "succeeded")
 	if ok, err := Alive(ctx, r.Pool, job.TargetID); err != nil || !ok {
 		return jobs.ErrCancelled
 	}
 	_ = jobs.Stage(ctx, r.Pool, job.ID, "parse", "running")
-	parsed, err := r.Reader.ParsePDF(ctx, job.TargetID, job.RequestID, data)
+	fileName := relPath
+	if fileName == "" {
+		fileName = title
+	}
+	parsed, err := r.docParser().Parse(ctx, docreader.ParseInput{
+		RequestID:     job.RequestID,
+		DocumentID:    job.TargetID,
+		SourceType:    sourceType,
+		FileName:      fileName,
+		SourceURL:     sourceURL,
+		Data:          data,
+		MaxPages:      apperr.MaxPDFPages,
+		ExtractImages: true,
+		PageImageDPI:  150,
+	})
 	if err != nil {
 		_ = jobs.Stage(ctx, r.Pool, job.ID, "parse", "failed")
 		return r.fail(ctx, job, apperr.MsgDocreader)
@@ -70,10 +106,40 @@ func (r Runner) ingest(ctx context.Context, job jobs.Job, reembed bool) error {
 	}
 	_ = jobs.Stage(ctx, r.Pool, job.ID, "parse", "succeeded")
 	_ = jobs.Stage(ctx, r.Pool, job.ID, "recognize", "running")
-	if !hasText(parsed.Pages) {
+	recognized, err := RecognizeMultimodal(
+		ctx,
+		sourceType,
+		parsed,
+		func(callCtx context.Context) (provider.Remote, error) {
+			return r.Models.Load(callCtx, "vision")
+		},
+		func(callCtx context.Context, remote provider.Remote, prompt, mimeType string, imgData []byte) (string, provider.Usage, error) {
+			vctx, cancel := context.WithTimeout(callCtx, r.timeout())
+			defer cancel()
+			start := time.Now()
+			out, usage, err := r.AI.DescribeImage(vctx, remote, "", prompt, mimeType, imgData)
+			status := "ok"
+			if err != nil {
+				status = "error"
+			}
+			provider.RecordModelCall(ctx, r.Pool, r.Logger, provider.CallMeta{
+				RequestID:  job.RequestID,
+				UserID:     job.OwnerID,
+				Kind:       "vision",
+				Model:      remote.Model,
+				ElapsedMS:  int(time.Since(start).Milliseconds()),
+				Usage:      usage,
+				Status:     status,
+				PromptHash: provider.PromptSHA256(prompt),
+			})
+			return out, usage, err
+		},
+	)
+	if err != nil {
 		_ = jobs.Stage(ctx, r.Pool, job.ID, "recognize", "failed")
 		return r.fail(ctx, job, apperr.MsgRecognize)
 	}
+	parsed = recognized
 	_ = jobs.Stage(ctx, r.Pool, job.ID, "recognize", "succeeded")
 	if ok, err := Alive(ctx, r.Pool, job.TargetID); err != nil || !ok {
 		return jobs.ErrCancelled
@@ -188,6 +254,28 @@ func (r Runner) storeChunks(ctx context.Context, job jobs.Job, parsed docreader.
 		}
 		if _, err := tx.Exec(ctx, `UPDATE chunks SET prev_chunk_id = $2, next_chunk_id = $3 WHERE id = $1`, db.MustUUID(ids[i]), prev, next); err != nil {
 			return err
+		}
+	}
+	if len(parsed.Tables) > 0 {
+		for _, tbl := range parsed.Tables {
+			pageNo := max(1, tbl.PageNo)
+			var linkedChunk any
+			for i, ch := range chunks {
+				if ch.PageStart == pageNo && ch.Kind == "table" {
+					linkedChunk = db.MustUUID(ids[i])
+					break
+				}
+			}
+			if linkedChunk == nil && len(ids) > 0 {
+				linkedChunk = db.MustUUID(ids[0])
+			}
+			colsJSON, _ := json.Marshal(tbl.Columns)
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO document_tables (id, document_id, page_no, name, columns, chunk_id)
+				VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+				db.MustUUID(db.NewID()), db.MustUUID(job.TargetID), pageNo, tbl.Name, string(colsJSON), linkedChunk); err != nil {
+				return err
+			}
 		}
 	}
 	skipped := parsed.Skipped
@@ -577,6 +665,10 @@ func reasonForParse(code string) string {
 		return apperr.MsgEncrypted
 	case "TOO_MANY_PAGES":
 		return apperr.ErrTooManyPages.Message
+	case "TRANSCRIBE_FAILED":
+		return apperr.MsgTranscribeFailed
+	case "UNSUPPORTED_FORMAT":
+		return apperr.ErrUnsupported.Message
 	default:
 		return apperr.MsgCorrupted
 	}

@@ -35,8 +35,24 @@ func Check(ctx context.Context, rawURL string) error {
 	return DefaultChecker.Check(ctx, rawURL)
 }
 
+// CheckSubmission validates rawURL at import submission time, rejecting private/local targets
+// with 422 UNSAFE_URL while allowing unresolvable public hostnames (e.g. .invalid or offline hosts)
+// to proceed to the fetch stage where dial/timeout produces a fetch failure.
+func CheckSubmission(ctx context.Context, rawURL string) error {
+	return DefaultChecker.CheckSubmission(ctx, rawURL)
+}
+
+// CheckSubmission performs SSRF validation suitable for URL submission.
+func (c *Checker) CheckSubmission(ctx context.Context, rawURL string) error {
+	return c.check(ctx, rawURL, false)
+}
+
 // Check verifies rawURL has a safe http/https target without credentials or private/local IPs.
 func (c *Checker) Check(ctx context.Context, rawURL string) error {
+	return c.check(ctx, rawURL, true)
+}
+
+func (c *Checker) check(ctx context.Context, rawURL string, requireDNS bool) error {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
 		return unsafeErr()
@@ -65,12 +81,17 @@ func (c *Checker) Check(ctx context.Context, rawURL string) error {
 	lookup := c.LookupIP
 	if lookup == nil {
 		lookup = func(ctx context.Context, h string) ([]netip.Addr, error) {
-			return net.DefaultResolver.LookupNetIP(ctx, "ip", h)
+			dctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			return net.DefaultResolver.LookupNetIP(dctx, "ip", h)
 		}
 	}
 	addrs, err := lookup(ctx, host)
 	if err != nil || len(addrs) == 0 {
-		return unsafeErr()
+		if requireDNS {
+			return unsafeErr()
+		}
+		return nil
 	}
 	for _, addr := range addrs {
 		if isBlockedAddr(addr) {

@@ -56,10 +56,7 @@ func Pack(pages []Page, cfg Config) ([]ChunkDraft, []ParentDraft) {
 		text := join(box)
 		op := overlapRunes(box)
 		page := firstNewPage(box)
-		kind := "text"
-		if allNewKind(box, "table") {
-			kind = "table"
-		}
+		kind := kindOf(box)
 		chunks = append(chunks, ChunkDraft{
 			Text:           text,
 			PageStart:      page,
@@ -232,10 +229,16 @@ func allNewKind(b []piece, kind string) bool {
 }
 
 func kindOf(b []piece) string {
-	if allNewKind(b, "table") {
+	switch {
+	case allNewKind(b, "table"):
 		return "table"
+	case allNewKind(b, "figure"):
+		return "figure"
+	case allNewKind(b, "transcript"):
+		return "transcript"
+	default:
+		return "text"
 	}
-	return "text"
 }
 
 func trimSpace(s string) string {

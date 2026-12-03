@@ -2,9 +2,11 @@ package research
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -219,8 +221,27 @@ func (t MemoryDocTool) ReadDocChunks(_ context.Context, owner, docID string, all
 	return hits, nil
 }
 
-func (t MemoryDocTool) TableColumns(_ context.Context, _ string, _ string, _ []string) ([]TableColumnRef, error) {
-	return []TableColumnRef{}, nil
+func (t MemoryDocTool) TableColumns(_ context.Context, owner, docID string, allowedDocIDs []string) ([]TableColumnRef, error) {
+	if t.KB == nil {
+		return []TableColumnRef{}, nil
+	}
+	schemas := t.KB.TableSchemas(owner, docID, allowedDocIDs)
+	out := make([]TableColumnRef, 0, len(schemas))
+	for _, s := range schemas {
+		parts := make([]string, 0, len(s.Columns))
+		for _, c := range s.Columns {
+			parts = append(parts, fmt.Sprintf("%s(%s)", c.Name, c.InferredType))
+		}
+		out = append(out, TableColumnRef{
+			DocumentID: s.DocumentID,
+			Title:      s.Title,
+			TableName:  s.Name,
+			ChunkID:    s.ChunkID,
+			PageStart:  s.PageNo,
+			Summary:    strings.Join(parts, ", "),
+		})
+	}
+	return out, nil
 }
 
 func nonNilRefs(in []StepRef) []StepRef {

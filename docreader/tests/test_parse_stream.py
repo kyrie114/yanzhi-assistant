@@ -9,15 +9,23 @@ from docreader.server import DocReaderServicer
 from test_pdf import pdf_bytes, surrogate_pdf
 
 
-def _requests(data: bytes):
+def _requests(
+    data: bytes,
+    source_type: int = pb.SourceType.PDF,
+    file_name: str = "upload.pdf",
+    extract_images: bool = False,
+    page_image_dpi: int = 0,
+):
     yield pb.ParseRequest(
         header=pb.ParseHeader(
             request_id="r",
             document_id="d",
-            source_type=pb.SourceType.PDF,
-            file_name="upload.pdf",
+            source_type=source_type,
+            file_name=file_name,
             size_bytes=len(data),
             max_pages=300,
+            extract_images=extract_images,
+            page_image_dpi=page_image_dpi,
         )
     )
     yield pb.ParseRequest(data=data)
@@ -116,3 +124,56 @@ def test_wrong_token_is_unauthenticated_and_leaves_no_file(stub):
         )
     assert caught.value.code() == grpc.StatusCode.UNAUTHENTICATED
     assert list(temp.iterdir()) == []
+
+
+def test_grpc_markdown_csv_image_and_audio_streams(tmp_path):
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+    pb_grpc.add_DocReaderServicer_to_server(
+        DocReaderServicer(
+            "token",
+            temp_dir=tmp_path,
+            transcriber=lambda _data, _name: "AUDIO-LINE-3 transcript line",
+        ),
+        server,
+    )
+    port = server.add_insecure_port("127.0.0.1:0")
+    server.start()
+    channel = grpc.insecure_channel(f"127.0.0.1:{port}")
+    try:
+        client = pb_grpc.DocReaderStub(channel)
+        md_events = list(
+            client.Parse(
+                _requests(b"# Title\n\nHello markdown", pb.SourceType.MARKDOWN, "notes.md"),
+                metadata=(("x-docreader-token", "token"),),
+                timeout=5,
+            )
+        )
+        assert md_events[0].info.has_physical_pages is False
+        assert md_events[1].page.page_no == 1
+        assert md_events[1].page.blocks[0].kind == pb.Block.HEADING
+
+        csv_events = list(
+            client.Parse(
+                _requests(b"colA,colB\nTable-Cell-77,12\n", pb.SourceType.CSV, "t.csv"),
+                metadata=(("x-docreader-token", "token"),),
+                timeout=5,
+            )
+        )
+        kinds = [e.WhichOneof("event") for e in csv_events]
+        assert "table" in kinds
+        tbl_ev = next(e.table for e in csv_events if e.WhichOneof("event") == "table")
+        assert [c.inferred_type for c in tbl_ev.columns] == ["text", "number"]
+
+        aud_events = list(
+            client.Parse(
+                _requests(b"RIFF\x24\x00\x00\x00WAVEfmt ", pb.SourceType.AUDIO, "a.wav"),
+                metadata=(("x-docreader-token", "token"),),
+                timeout=5,
+            )
+        )
+        assert aud_events[1].page.blocks[0].kind == pb.Block.TRANSCRIPT
+        assert aud_events[1].page.blocks[0].text == "AUDIO-LINE-3 transcript line"
+    finally:
+        channel.close()
+        server.stop(0)
+    assert list(temp_dir_iter := list(tmp_path.iterdir())) == [], temp_dir_iter

@@ -34,6 +34,9 @@ func DeleteDerived(ctx context.Context, q Execer, owner, documentID string) erro
 	if _, err := q.Exec(ctx, `DELETE FROM term_stats WHERE owner_id = $1 AND df <= 0`, ownerID); err != nil {
 		return err
 	}
+	if _, err := q.Exec(ctx, `DELETE FROM document_tables WHERE document_id = $1`, docID); err != nil {
+		return err
+	}
 	if _, err := q.Exec(ctx, `DELETE FROM chunks WHERE document_id = $1`, docID); err != nil {
 		return err
 	}

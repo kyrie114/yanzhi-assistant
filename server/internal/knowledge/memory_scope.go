@@ -128,6 +128,7 @@ func (m *MemoryStore) deleteDocChunksLocked(docID string) {
 		delete(m.parents, pid)
 	}
 	delete(m.docParents, docID)
+	delete(m.docTables, docID)
 }
 
 // SeedChunks 为测试或内存模式向指定文档写入父子切块与向量并自动统计关键词词频。

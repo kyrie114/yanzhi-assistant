@@ -234,6 +234,64 @@ export function uploadDocument(
   });
 }
 
+export function importFile(
+  kbId: string,
+  input: {
+    file: File;
+    title?: string;
+    relativePath?: string;
+    folderBatchId?: string;
+  },
+): Promise<Doc> {
+  const form = new FormData();
+  form.append('file', input.file);
+  if (input.title && input.title.trim()) {
+    form.append('title', input.title.trim());
+  }
+  if (input.relativePath && input.relativePath.trim()) {
+    form.append('relative_path', input.relativePath.trim());
+  }
+  if (input.folderBatchId && input.folderBatchId.trim()) {
+    form.append('folder_batch_id', input.folderBatchId.trim());
+  }
+  return request(`/api/v1/kbs/${encodeURIComponent(kbId)}/imports`, parseDoc, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export function importURL(
+  kbId: string,
+  input: {
+    url: string;
+    title?: string;
+  },
+): Promise<Doc> {
+  return request(`/api/v1/kbs/${encodeURIComponent(kbId)}/imports`, parseDoc, {
+    method: 'POST',
+    body: {
+      url: input.url.trim(),
+      title: input.title?.trim() || undefined,
+    },
+  });
+}
+
+export function importText(
+  kbId: string,
+  input: {
+    title: string;
+    text: string;
+  },
+): Promise<Doc> {
+  return request(`/api/v1/kbs/${encodeURIComponent(kbId)}/imports`, parseDoc, {
+    method: 'POST',
+    body: {
+      title: input.title.trim(),
+      text: input.text,
+    },
+  });
+}
+
 export function listDocuments(params: {
   q?: string;
   kbId?: string;

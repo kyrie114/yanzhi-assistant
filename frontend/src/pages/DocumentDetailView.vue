@@ -35,6 +35,7 @@ import type {
 } from '../api/types';
 import IngestStatus from '../components/IngestStatus.vue';
 import { downloadTextFile, formatMissingCitation } from '../lib/citation';
+import { sourceTypeLabel } from '../lib/imports';
 import { formatNoteCitationLabel, readingPageTarget } from '../lib/notes';
 import { stageBadgeClass, stageLabel, stageStatusLabel } from '../lib/observe';
 import { formatBeijingTime, formatBytes } from '../lib/time';
@@ -542,8 +543,14 @@ async function toggleNoteHistory(): Promise<void> {
           >
             {{ retrying ? '正在重试…' : '重试处理' }}
           </button>
-          <button type="button" class="btn btn-primary" :disabled="downloading" @click="onDownload">
-            {{ downloading ? '下载中…' : '下载原件 PDF' }}
+          <button
+            v-if="doc.sourceType !== 'url'"
+            type="button"
+            class="btn btn-primary"
+            :disabled="downloading"
+            @click="onDownload"
+          >
+            {{ downloading ? '下载中…' : doc.sourceType === 'pdf' ? '下载原件 PDF' : '下载原件' }}
           </button>
           <button
             v-if="!confirmDelete"
@@ -585,15 +592,23 @@ async function toggleNoteHistory(): Promise<void> {
         部分物理页未提取到文本层，已跳过：第 {{ doc.skippedPages.join('、') }} 页
       </div>
 
+      <div v-if="doc.hasPhysicalPages === false" class="alert alert-info">
+        该资料没有 PDF 页码，问答与要点出处统一标注为「第 1 页」。
+      </div>
+
       <section class="card">
         <h2 class="card-title">基础信息</h2>
         <div class="grid-auto muted" style="color: var(--text)">
+          <div>来源类型：{{ sourceTypeLabel(doc.sourceType) }}</div>
           <div>文件大小：{{ formatBytes(doc.sizeBytes) }}</div>
           <div>总页数：{{ doc.pageCount ?? '—' }}</div>
           <div>物理页码：{{ doc.hasPhysicalPages === false ? '无' : doc.hasPhysicalPages ? '有' : '—' }}</div>
           <div>手动重试次数：{{ doc.manualRetryCount ?? 0 }}</div>
           <div>创建时间：{{ formatBeijingTime(doc.createdAt) }}</div>
           <div v-if="doc.relativePath">相对路径：{{ doc.relativePath }}</div>
+          <div v-if="doc.sourceUrl">
+            来源网址：<code>{{ doc.sourceUrl }}</code>
+          </div>
         </div>
         <div v-if="ingestProgress" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border)">
           <div class="form-inline" style="justify-content: space-between; margin-bottom: 8px">

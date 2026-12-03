@@ -25,6 +25,9 @@ type KnowledgeBackend interface {
 	GetKB(ctx context.Context, owner, id string) (knowledge.KB, error)
 	PatchKB(ctx context.Context, owner, id string, raw map[string]json.RawMessage) (knowledge.KB, error)
 	Upload(ctx context.Context, owner, kbID string, meta knowledge.UploadMeta, data []byte) (knowledge.UploadResult, error)
+	ImportFile(ctx context.Context, owner, kbID string, meta knowledge.UploadMeta, data []byte) (knowledge.UploadResult, error)
+	ImportURL(ctx context.Context, owner, kbID string, in knowledge.ImportURLInput) (knowledge.UploadResult, error)
+	ImportText(ctx context.Context, owner, kbID string, in knowledge.ImportTextInput) (knowledge.UploadResult, error)
 	ListDocs(ctx context.Context, owner, kbID, q string, tagIDs []string, page, size int) ([]knowledge.Doc, int, error)
 	GetDoc(ctx context.Context, owner, id string) (knowledge.Doc, error)
 	PatchDoc(ctx context.Context, owner, id string, raw map[string]json.RawMessage) (knowledge.Doc, error)
@@ -55,6 +58,7 @@ func (h *handler) registerKnowledgeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/kbs", h.createKB)
 	mux.HandleFunc("GET /api/v1/kbs/{kb_id}", h.getKB)
 	mux.HandleFunc("POST /api/v1/kbs/{kb_id}/documents", h.uploadDocument)
+	mux.HandleFunc("POST /api/v1/kbs/{kb_id}/imports", h.importResource)
 	mux.HandleFunc("GET /api/v1/documents", h.listDocuments)
 	mux.HandleFunc("GET /api/v1/documents/{id}", h.getDocument)
 	mux.HandleFunc("PATCH /api/v1/documents/{id}", h.patchDocument)
@@ -374,14 +378,20 @@ func (h *handler) downloadDocumentFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	doc, docErr := h.kb.GetDoc(r.Context(), caller.User.ID, id)
 	title, data, err := h.kb.File(r.Context(), caller.User.ID, id)
 	if err != nil {
 		h.writeErr(w, r, err)
 		return
 	}
+	contentType := "application/pdf"
+	defaultExt := ".pdf"
+	if docErr == nil && doc.SourceType != "" && doc.SourceType != "pdf" {
+		contentType, defaultExt = downloadMimeAndExt(doc.SourceType, data)
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", contentDisposition(title))
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", contentDispositionExt(title, defaultExt))
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
@@ -514,6 +524,10 @@ func (h *handler) retryDocument(w http.ResponseWriter, r *http.Request) {
 }
 
 func contentDisposition(title string) string {
+	return contentDispositionExt(title, ".pdf")
+}
+
+func contentDispositionExt(title, ext string) string {
 	clean := strings.Map(func(r rune) rune {
 		if r == '"' || r == '\r' || r == '\n' {
 			return -1
@@ -524,8 +538,8 @@ func contentDisposition(title string) string {
 	if clean == "" {
 		clean = "document"
 	}
-	if !strings.HasSuffix(strings.ToLower(clean), ".pdf") {
-		clean += ".pdf"
+	if ext != "" && !strings.Contains(clean, ".") {
+		clean += ext
 	}
 	encoded := url.PathEscape(clean)
 	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, clean, encoded)

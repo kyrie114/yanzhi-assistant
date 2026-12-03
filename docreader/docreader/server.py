@@ -8,6 +8,7 @@ from docreader.stubs import ensure_pb
 ensure_pb()
 
 import grpc
+from docreader.parser.formats import Transcriber, parse_document
 from docreader.parser.pdf import (
     EmptyPage,
     Figure,
@@ -18,7 +19,7 @@ from docreader.parser.pdf import (
     Paragraph,
     Table,
     TextPage,
-    parse_pdf,
+    Transcript,
 )
 from docreader.pb import docreader_pb2 as pb
 from docreader.pb import docreader_pb2_grpc as pb_grpc
@@ -32,12 +33,29 @@ _KIND = {
     Paragraph: pb.Block.PARAGRAPH,
     Table: pb.Block.TABLE,
     Figure: pb.Block.FIGURE,
+    Transcript: pb.Block.TRANSCRIPT,
+}
+
+_SOURCE_NAME = {
+    pb.SourceType.PDF: "pdf",
+    pb.SourceType.DOCX: "docx",
+    pb.SourceType.PPTX: "pptx",
+    pb.SourceType.XLSX: "xlsx",
+    pb.SourceType.CSV: "csv",
+    pb.SourceType.EPUB: "epub",
+    pb.SourceType.HTML: "html",
+    pb.SourceType.MARKDOWN: "markdown",
+    pb.SourceType.TEXT: "text",
+    pb.SourceType.IMAGE: "image",
+    pb.SourceType.AUDIO: "audio",
 }
 
 _CODE = {
     FileCode.ENCRYPTED: pb.ParseError.ENCRYPTED,
     FileCode.TOO_MANY_PAGES: pb.ParseError.TOO_MANY_PAGES,
     FileCode.CORRUPTED: pb.ParseError.CORRUPTED,
+    FileCode.UNSUPPORTED_FORMAT: pb.ParseError.UNSUPPORTED_FORMAT,
+    FileCode.TRANSCRIBE_FAILED: pb.ParseError.TRANSCRIBE_FAILED,
 }
 
 _ERROR_TEXT = {
@@ -45,6 +63,7 @@ _ERROR_TEXT = {
     pb.ParseError.TOO_MANY_PAGES: "too_many_pages",
     pb.ParseError.CORRUPTED: "corrupted",
     pb.ParseError.UNSUPPORTED_FORMAT: "unsupported_format",
+    pb.ParseError.TRANSCRIBE_FAILED: "transcribe_failed",
 }
 
 
@@ -80,7 +99,7 @@ def _events(outcome):
     yield pb.ParseEvent(
         info=pb.DocumentInfo(
             page_count=outcome.info.page_count,
-            has_physical_pages=True,
+            has_physical_pages=outcome.info.has_physical_pages,
         )
     )
     for page in outcome.pages:
@@ -95,6 +114,30 @@ def _events(outcome):
         yield pb.ParseEvent(
             page=pb.Page(page_no=page.page_no, has_text=True, blocks=blocks)
         )
+    for img in outcome.extracted_images:
+        yield pb.ParseEvent(
+            image=pb.ExtractedImage(
+                page_no=img.page_no,
+                index=img.index,
+                mime_type=img.mime_type,
+                data=img.data,
+            )
+        )
+    for tbl in outcome.tables:
+        yield pb.ParseEvent(
+            table=pb.TableSchema(
+                page_no=tbl.page_no,
+                name=tbl.name,
+                columns=[
+                    pb.TableSchema.Column(name=c.name, inferred_type=c.inferred_type)
+                    for c in tbl.columns
+                ],
+            )
+        )
+    for pimg in outcome.page_images:
+        yield pb.ParseEvent(
+            page_image=pb.PageImage(page_no=pimg.page_no, png=pimg.data)
+        )
 
 
 class _Health(health_pb2_grpc.HealthServicer):
@@ -105,9 +148,15 @@ class _Health(health_pb2_grpc.HealthServicer):
 
 
 class DocReaderServicer(pb_grpc.DocReaderServicer):
-    def __init__(self, token: str, temp_dir: str | os.PathLike[str] | None = None) -> None:
+    def __init__(
+        self,
+        token: str,
+        temp_dir: str | os.PathLike[str] | None = None,
+        transcriber: Transcriber | None = None,
+    ) -> None:
         self._token = token
         self._temp_dir = None if temp_dir is None else Path(temp_dir)
+        self._transcriber = transcriber
 
     def Parse(self, request_iterator, context):
         if _call_token(context) != self._token:
@@ -116,13 +165,30 @@ class DocReaderServicer(pb_grpc.DocReaderServicer):
         if header is None or body == b"":
             yield _error(pb.ParseError.CORRUPTED)
             return
-        if header.source_type != pb.SourceType.PDF:
+        source_name = _SOURCE_NAME.get(header.source_type)
+        if source_name is None:
             yield _error(pb.ParseError.UNSUPPORTED_FORMAT)
             return
-        outcome = self._parse_spooled(body, header.max_pages)
+        outcome = self._parse_spooled(
+            source_name=source_name,
+            body=body,
+            file_name=header.file_name,
+            max_pages=header.max_pages or 300,
+            extract_images=bool(header.extract_images),
+            page_image_dpi=int(header.page_image_dpi),
+        )
         yield from _events(outcome)
 
-    def _parse_spooled(self, body: bytes, max_pages: int):
+    def _parse_spooled(
+        self,
+        *,
+        source_name: str,
+        body: bytes,
+        file_name: str,
+        max_pages: int,
+        extract_images: bool,
+        page_image_dpi: int,
+    ):
         base = self._temp_dir if self._temp_dir is not None else Path(tempfile.gettempdir())
         fd, name = tempfile.mkstemp(prefix="docreader-", dir=base)
         os.close(fd)
@@ -131,7 +197,15 @@ class DocReaderServicer(pb_grpc.DocReaderServicer):
             with path.open("wb") as handle:
                 handle.write(body)
             read_back = path.read_bytes()
-            return parse_pdf(read_back, max_pages)
+            return parse_document(
+                source_name,
+                read_back,
+                file_name=file_name,
+                max_pages=max_pages,
+                extract_images=extract_images,
+                page_image_dpi=page_image_dpi,
+                transcriber=self._transcriber,
+            )
         finally:
             path.unlink(missing_ok=True)
 

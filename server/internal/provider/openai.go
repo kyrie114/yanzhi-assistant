@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -75,6 +76,50 @@ func (c Client) Complete(ctx context.Context, remote Remote, system, user string
 			{"role": "system", "content": system},
 			{"role": "user", "content": user},
 		},
+	})
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if err := c.post(ctx, remote, "/chat/completions", body, &parsed); err != nil {
+		return "", Usage{}, err
+	}
+	if len(parsed.Choices) == 0 {
+		return "", Usage{}, apperr.ErrModelDown
+	}
+	return parsed.Choices[0].Message.Content, Usage{Prompt: parsed.Usage.PromptTokens, Completion: parsed.Usage.CompletionTokens}, nil
+}
+
+// DescribeImage 调用 OpenAI 兼容多模态视觉接口识别图片内容或 OCR 文字。
+func (c Client) DescribeImage(ctx context.Context, remote Remote, system, prompt, mimeType string, imageBytes []byte) (string, Usage, error) {
+	if len(imageBytes) == 0 {
+		return "", Usage{}, apperr.ErrModelDown
+	}
+	if strings.TrimSpace(mimeType) == "" {
+		mimeType = "image/png"
+	}
+	dataURI := "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(imageBytes)
+	messages := []map[string]any{}
+	if strings.TrimSpace(system) != "" {
+		messages = append(messages, map[string]any{"role": "system", "content": system})
+	}
+	messages = append(messages, map[string]any{
+		"role": "user",
+		"content": []map[string]any{
+			{"type": "text", "text": prompt},
+			{"type": "image_url", "image_url": map[string]string{"url": dataURI}},
+		},
+	})
+	body, _ := json.Marshal(map[string]any{
+		"model":    remote.Model,
+		"messages": messages,
 	})
 	var parsed struct {
 		Choices []struct {

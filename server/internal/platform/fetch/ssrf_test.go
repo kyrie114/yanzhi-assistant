@@ -131,3 +131,24 @@ func TestSafeHTTPClientRedirectsAndHops(t *testing.T) {
 		t.Fatal("expected error after >3 redirects")
 	}
 }
+
+func TestCheckSubmissionAllowsUnresolvablePublicHost(t *testing.T) {
+	checker := &Checker{
+		LookupIP: func(_ context.Context, host string) ([]netip.Addr, error) {
+			if host == "rebind.example" {
+				return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+			}
+			return nil, errors.New("nxdomain")
+		},
+	}
+	if err := checker.CheckSubmission(context.Background(), "https://example.invalid/paper"); err != nil {
+		t.Fatalf("expected CheckSubmission to allow unresolvable public host, got %v", err)
+	}
+	for _, blocked := range []string{"http://127.0.0.1/a", "http://localhost/b", "https://rebind.example/c", "file:///etc/passwd"} {
+		err := checker.CheckSubmission(context.Background(), blocked)
+		ae := apperr.As(err)
+		if ae == nil || ae.Code != "UNSAFE_URL" {
+			t.Fatalf("expected UNSAFE_URL for %q, got %v", blocked, err)
+		}
+	}
+}

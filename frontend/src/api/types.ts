@@ -63,6 +63,7 @@ export interface KB {
 export interface Doc {
   id: string;
   kbId: string;
+  sourceType: string;
   title: string;
   status: DocStatus;
   graphStatus: GraphStatus | null;
@@ -72,6 +73,7 @@ export interface Doc {
   failureReason: string | null;
   skippedPages: number[];
   relativePath: string | null;
+  sourceUrl: string | null;
   venue: string | null;
   volume: string | null;
   issue: string | null;
@@ -707,6 +709,7 @@ export function parseDoc(raw: unknown): Doc {
   return {
     id: reqString(obj, 'id'),
     kbId: reqString(obj, 'kb_id'),
+    sourceType: optString(obj, 'source_type', 'pdf'),
     title: reqString(obj, 'title'),
     status: parseDocStatus(obj.status),
     graphStatus: parseGraphStatus(obj.graph_status),
@@ -716,6 +719,7 @@ export function parseDoc(raw: unknown): Doc {
     failureReason: optNullableString(obj, 'failure_reason'),
     skippedPages: optNumberArray(obj, 'skipped_pages'),
     relativePath: optNullableString(obj, 'relative_path'),
+    sourceUrl: optNullableString(obj, 'source_url'),
     venue: optNullableString(obj, 'venue'),
     volume: optNullableString(obj, 'volume'),
     issue: optNullableString(obj, 'issue'),

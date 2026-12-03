@@ -3,6 +3,7 @@ package docreader
 import (
 	"context"
 	"io"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -26,14 +27,30 @@ func New(addr, token string, timeout time.Duration) *Client {
 }
 
 type Result struct {
-	PageCount         int
-	HasPhysicalPages  bool
-	Pages             []Page
-	Skipped           []int
-	ErrCode           string
+	PageCount        int
+	HasPhysicalPages bool
+	Pages            []Page
+	Images           []ExtractedImage
+	PageImages       []PageImage
+	Tables           []TableSchema
+	Skipped          []int
+	ErrCode          string
 }
 
 func (c *Client) ParsePDF(ctx context.Context, documentID, requestID string, data []byte) (Result, error) {
+	return c.Parse(ctx, ParseInput{
+		RequestID:     requestID,
+		DocumentID:    documentID,
+		SourceType:    "pdf",
+		FileName:      "upload.pdf",
+		Data:          data,
+		MaxPages:      apperr.MaxPDFPages,
+		ExtractImages: true,
+		PageImageDPI:  150,
+	})
+}
+
+func (c *Client) Parse(ctx context.Context, in ParseInput) (Result, error) {
 	if c == nil || c.addr == "" {
 		return Result{}, apperr.ErrDocreaderDown
 	}
@@ -55,19 +72,30 @@ func (c *Client) ParsePDF(ctx context.Context, documentID, requestID string, dat
 	if err != nil {
 		return Result{}, down(err)
 	}
+	maxPages := in.MaxPages
+	if maxPages <= 0 {
+		maxPages = apperr.MaxPDFPages
+	}
 	header := &pb.ParseRequest{Part: &pb.ParseRequest_Header{Header: &pb.ParseHeader{
-		RequestId: requestID, DocumentId: documentID, SourceType: pb.SourceType_PDF,
-		FileName: "upload.pdf", SizeBytes: int64(len(data)), MaxPages: 300,
+		RequestId:     in.RequestID,
+		DocumentId:    in.DocumentID,
+		SourceType:    mapSourceType(in.SourceType),
+		FileName:      in.FileName,
+		SourceUrl:     in.SourceURL,
+		SizeBytes:     int64(len(in.Data)),
+		MaxPages:      int32(maxPages),
+		ExtractImages: in.ExtractImages,
+		PageImageDpi:  int32(in.PageImageDPI),
 	}}}
 	if err := stream.Send(header); err != nil {
 		return Result{}, down(err)
 	}
-	for off := 0; off < len(data); off += 1 << 20 {
+	for off := 0; off < len(in.Data); off += 1 << 20 {
 		end := off + (1 << 20)
-		if end > len(data) {
-			end = len(data)
+		if end > len(in.Data) {
+			end = len(in.Data)
 		}
-		if err := stream.Send(&pb.ParseRequest{Part: &pb.ParseRequest_Data{Data: data[off:end]}}); err != nil {
+		if err := stream.Send(&pb.ParseRequest{Part: &pb.ParseRequest_Data{Data: in.Data[off:end]}}); err != nil {
 			return Result{}, down(err)
 		}
 	}
@@ -100,6 +128,8 @@ func (c *Client) ParsePDF(ctx context.Context, documentID, requestID string, dat
 						kind = "heading"
 					case pb.Block_FIGURE:
 						kind = "figure"
+					case pb.Block_TRANSCRIPT:
+						kind = "transcript"
 					}
 					p.Blocks = append(p.Blocks, Block{Kind: kind, Text: b.GetText()})
 				}
@@ -108,18 +138,79 @@ func (c *Client) ParsePDF(ctx context.Context, documentID, requestID string, dat
 			}
 			result.Pages = append(result.Pages, p)
 		}
+		if img := ev.GetImage(); img != nil {
+			result.Images = append(result.Images, ExtractedImage{
+				PageNo:   int(img.GetPageNo()),
+				Index:    int(img.GetIndex()),
+				MimeType: img.GetMimeType(),
+				Data:     img.GetData(),
+			})
+		}
+		if tbl := ev.GetTable(); tbl != nil {
+			cols := make([]TableColumn, 0, len(tbl.GetColumns()))
+			for _, c := range tbl.GetColumns() {
+				cols = append(cols, TableColumn{
+					Name:         c.GetName(),
+					InferredType: c.GetInferredType(),
+				})
+			}
+			result.Tables = append(result.Tables, TableSchema{
+				PageNo:  int(tbl.GetPageNo()),
+				Name:    tbl.GetName(),
+				Columns: cols,
+			})
+		}
+		if pi := ev.GetPageImage(); pi != nil {
+			result.PageImages = append(result.PageImages, PageImage{
+				PageNo: int(pi.GetPageNo()),
+				Data:   pi.GetPng(),
+			})
+		}
 		if pe := ev.GetError(); pe != nil {
 			switch pe.GetCode() {
 			case pb.ParseError_ENCRYPTED:
 				result.ErrCode = "ENCRYPTED"
 			case pb.ParseError_TOO_MANY_PAGES:
 				result.ErrCode = "TOO_MANY_PAGES"
+			case pb.ParseError_UNSUPPORTED_FORMAT:
+				result.ErrCode = "UNSUPPORTED_FORMAT"
+			case pb.ParseError_TRANSCRIBE_FAILED:
+				result.ErrCode = "TRANSCRIBE_FAILED"
 			default:
 				result.ErrCode = "CORRUPTED"
 			}
 		}
 	}
 	return result, nil
+}
+
+func mapSourceType(st string) pb.SourceType {
+	switch strings.ToLower(strings.TrimSpace(st)) {
+	case "pdf":
+		return pb.SourceType_PDF
+	case "docx":
+		return pb.SourceType_DOCX
+	case "pptx":
+		return pb.SourceType_PPTX
+	case "xlsx":
+		return pb.SourceType_XLSX
+	case "csv":
+		return pb.SourceType_CSV
+	case "epub":
+		return pb.SourceType_EPUB
+	case "html", "url":
+		return pb.SourceType_HTML
+	case "markdown":
+		return pb.SourceType_MARKDOWN
+	case "text":
+		return pb.SourceType_TEXT
+	case "image":
+		return pb.SourceType_IMAGE
+	case "audio":
+		return pb.SourceType_AUDIO
+	default:
+		return pb.SourceType_SOURCE_TYPE_UNSPECIFIED
+	}
 }
 
 func (c *Client) Healthy(ctx context.Context) bool {
