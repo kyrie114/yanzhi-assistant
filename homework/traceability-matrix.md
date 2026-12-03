@@ -32,7 +32,7 @@
 | 12 | FR-09 | US-10 | AC-10-01, AC-10-02, AC-10-03, AC-10-04 | 应该 | 接口 | server/internal/qa/service_test.go、server/internal/httpapi/qa_test.go | 已完成 |
 | 13 | FR-10 | US-11 | AC-11-01, AC-11-02 | 应该 | 接口 | server/internal/qa/service_test.go、server/internal/prompts/prompts_test.go | 已完成 |
 | 14 | FR-11 | US-12 | AC-12-01, AC-12-02 | 应该 | 接口 | server/internal/provider/gateway_test.go、server/internal/retrieval/engine_test.go | 已完成 |
-| 15 | FR-12 | US-13 | AC-13-01, AC-13-02 | 应该 | 接口 | server/internal/ingest/chunker_test.go、server/internal/httpapi/qa_test.go | 部分实现（父子块上下文与切块详情已实现；切块预生成问法未做） |
+| 15 | FR-12 | US-13 | AC-13-01, AC-13-02 | 应该 | 单元、接口 | `server/internal/ingest/{chunker_test.go,questions_test.go,fault_test.go}`、`server/internal/retrieval/{questions_test.go,pg_test.go}`、`server/internal/qa/service_test.go`、`server/internal/httpapi/qa_test.go` | 已完成（父子块上下文与切块详情、入库每块至多 3 条预生成问法及单块失败不影响原文检索、`QuestionRecaller` 向量与问法关键词联合召回均已实测；`PGStore`/PG 集成用例待 CI PostgreSQL 环境执行） |
 | 16 | FR-13 | US-14 | AC-14-01, AC-14-02 | 应该 | 接口 | server/internal/httpapi/qa_test.go、server/internal/httpapi/suggest_mount_test.go、server/internal/suggest/live_test.go、server/internal/suggest/suggest_test.go | 已完成 |
 | 17 | FR-14 | US-15 | AC-15-01, AC-15-02, AC-15-03, AC-15-04 | 应该 | 单元、接口、端到端 | `server/internal/research/{research_test.go,pg_store_test.go}`、`server/internal/httpapi/research_test.go`、`frontend/tests/research.test.ts` | 已完成（多步动作循环与 SSE 重放、停止中断与零后续模型调用、8 步硬上限与结尾说明、跨用户 404/范围隔离、失败步骤保留及 CI 真实 PostgreSQL 集成测试均已通过） |
 | 18 | FR-15 | US-16 | AC-16-01, AC-16-02 | 应该 | 单元、接口、端到端 | `server/internal/platform/fetch/ssrf_test.go`、`server/internal/websearch/client_test.go`、`server/internal/qa/{citations_test.go,service_test.go,pg_store_test.go}`、`server/internal/httpapi/qa_test.go`、`frontend/tests/turn.test.ts` | 已完成（单轮 `web_search` 开关与关闭拒答、SSRF 内网/元数据地址剥离、库内出处与 `external_sources` 分列持久化、`CitationList`/`QAView` 前端交互及 CI 真实 PostgreSQL 集成测试均已通过） |
@@ -44,7 +44,7 @@
 | 24 | FR-21 | US-22 | AC-22-01, AC-22-02, AC-22-03, AC-22-04 | 应该 | 接口、docreader 单元 | server/import_test.go、docreader/parser | 待开发 |
 | 25 | FR-22 | US-23 | AC-23-01, AC-23-02, AC-23-03, AC-23-04 | 应该 | 接口 | server/ingest_test.go | 待开发 |
 | 26 | FR-23 | US-24 | AC-24-01, AC-24-02, AC-24-03 | 应该 | 单元、接口、端到端（内存态） | `server/internal/observe/log_test.go`、`observe_test.go`、`frontend/tests/observe.test.ts` | 已完成（`/admin/logs` 固定 50 条分页与零敏感脱敏、`/documents/{id}/ingest` 五阶段拆解与 IDOR 404/403 矩阵及前端页面均已实测；PG 集成测试因本地 Docker 离线跳过） |
-| 27 | FR-24 | US-25 | AC-25-01, AC-25-02 | 应该 | 单元、接口、端到端（内存态） | `server/internal/platform/mailer/mailer_test.go`、`server/internal/emailauth/{service_test.go,pg_store_test.go}`、`server/internal/httpapi/emailauth_test.go`、`frontend/tests/emailauth.test.ts` | 已完成（24 小时邮箱验证与未验证 403 `EMAIL_UNVERIFIED` 门控、发信失败降级、30 分钟单次密码重置与防枚举探测 503/200、旧密码与旧 JWT 失效及前端验证/找回页已实测；`PGStore` 用例待 CI PostgreSQL 环境执行） |
+| 27 | FR-24 | US-25 | AC-25-01, AC-25-02 | 应该 | 单元、接口、端到端 | `server/internal/platform/mailer/mailer_test.go`、`server/internal/emailauth/{service_test.go,pg_store_test.go}`、`server/internal/httpapi/emailauth_test.go`、`frontend/tests/emailauth.test.ts` | 已完成（24 小时邮箱验证与未验证 403 `EMAIL_UNVERIFIED` 门控、发信失败降级、30 分钟单次密码重置与防枚举探测 503/200、旧密码与旧 JWT 失效、前端验证/找回页及 CI 真实 PostgreSQL 集成测试均已通过） |
 | 28 | FR-25 | US-26 | AC-26-01, AC-26-02 | 可以 | 接口 | server/feedback_test.go | 待开发 |
 | 29 | FR-26 | US-27 | AC-27-01, AC-27-02 | 可以 | 接口 | server/apikey_test.go | 待开发 |
 | 30 | FR-27 | US-28 | AC-28-01, AC-28-02 | 可以 | 接口 | server/sync_test.go | 待开发 |
