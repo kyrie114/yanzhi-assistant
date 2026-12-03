@@ -185,6 +185,42 @@ func (s *Service) ChangePassword(raw, oldPassword, newPassword string) error {
 	return s.store.UpdatePassword(caller.User.ID, caller.User.PasswordHash, string(next), invalidBefore)
 }
 
+func (s *Service) FindUserByEmail(email string) (User, bool) {
+	norm, err := normalizeEmail(email)
+	if err != nil {
+		return User{}, false
+	}
+	return s.store.FindByEmail(norm)
+}
+
+func (s *Service) FindUserByID(id string) (User, bool) {
+	return s.store.FindByID(id)
+}
+
+func (s *Service) MarkEmailVerified(userID string, at time.Time) error {
+	u, ok := s.store.FindByID(userID)
+	if !ok {
+		return ErrUnauthenticated
+	}
+	if u.EmailVerifiedAt != nil {
+		return nil
+	}
+	ts := at.UTC()
+	return s.store.SetEmailVerified(userID, &ts)
+}
+
+func (s *Service) ResetPasswordByID(userID, newPassword string) error {
+	if !ValidPassword(newPassword) {
+		return ErrWeakPassword
+	}
+	next, err := bcrypt.GenerateFromPassword([]byte(newPassword), s.bcryptCost)
+	if err != nil {
+		return err
+	}
+	invalidBefore := s.clock.Now().UTC().Truncate(time.Second)
+	return s.store.ResetPasswordByID(userID, string(next), invalidBefore)
+}
+
 // Authenticate 校验签名、exp、jti，再核对会话版本和 tokens_invalid_before。
 func (s *Service) Authenticate(raw string) (Caller, error) {
 	claims, err := s.parse(raw)

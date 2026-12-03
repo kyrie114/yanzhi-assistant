@@ -24,6 +24,7 @@ import (
 	"yanzhi/server/internal/account"
 	"yanzhi/server/internal/chunks"
 	"yanzhi/server/internal/citation"
+	"yanzhi/server/internal/emailauth"
 	"yanzhi/server/internal/faq"
 	"yanzhi/server/internal/graph"
 	"yanzhi/server/internal/httpapi"
@@ -39,6 +40,7 @@ import (
 	"yanzhi/server/internal/platform/db"
 	"yanzhi/server/internal/platform/docreader"
 	"yanzhi/server/internal/platform/files"
+	"yanzhi/server/internal/platform/mailer"
 	"yanzhi/server/internal/provider"
 	"yanzhi/server/internal/qa"
 	"yanzhi/server/internal/reading"
@@ -59,6 +61,12 @@ type config struct {
 	restrictEmail     bool
 	webSearchEndpoint string
 	webSearchAPIKey   string
+	smtpHost          string
+	smtpPort          int
+	smtpUser          string
+	smtpPass          string
+	smtpFrom          string
+	appBaseURL        string
 }
 
 // loadConfig is separate from startup so invalid settings cannot start a server.
@@ -104,6 +112,12 @@ func loadConfig(args []string, getenv func(string) string) (config, error) {
 	}
 	filesRoot := getenv("FILES_ROOT")
 	restrictEmail := getenv("EMAIL_VERIFICATION_REQUIRED") == "true"
+	smtpPort := 587
+	if raw := getenv("SMTP_PORT"); raw != "" {
+		if parsedPort, err := strconv.Atoi(raw); err == nil && parsedPort > 0 && parsedPort <= 65535 {
+			smtpPort = parsedPort
+		}
+	}
 	return config{
 		addr:              addr,
 		jwtSecret:         []byte(secret),
@@ -112,6 +126,12 @@ func loadConfig(args []string, getenv func(string) string) (config, error) {
 		restrictEmail:     restrictEmail,
 		webSearchEndpoint: getenv("WEB_SEARCH_ENDPOINT"),
 		webSearchAPIKey:   getenv("WEB_SEARCH_API_KEY"),
+		smtpHost:          getenv("SMTP_HOST"),
+		smtpPort:          smtpPort,
+		smtpUser:          getenv("SMTP_USER"),
+		smtpPass:          getenv("SMTP_PASS"),
+		smtpFrom:          getenv("SMTP_FROM"),
+		appBaseURL:        getenv("APP_BASE_URL"),
 	}, nil
 }
 
@@ -162,7 +182,17 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	)
 
 	logger := applog.New(os.Stdout)
+	mailClient := mailer.NewSMTPMailer(cfg.smtpHost, cfg.smtpPort, cfg.smtpUser, cfg.smtpPass, cfg.smtpFrom)
+	emailAuthSvc := emailauth.NewService(
+		emailauth.NewMemoryStore(),
+		emailauth.NewAccountAdapter(svc),
+		mailClient,
+		clock.System{},
+		cfg.appBaseURL,
+		logger,
+	)
 	handler := httpapi.NewHandler(svc,
+		httpapi.WithEmailAuth(emailAuthSvc),
 		httpapi.WithKnowledge(kbStore),
 		httpapi.WithQA(qaSvc),
 		httpapi.WithReading(readingSvc),
@@ -337,6 +367,15 @@ func serveDatabase() error {
 		research.WithWikiTool(wikiSvc),
 	)
 
+	mailClient := mailer.NewSMTPMailer(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUser, cfg.SMTPPass, cfg.SMTPFrom)
+	emailAuthSvc := emailauth.NewService(
+		emailauth.NewPGStore(pool),
+		emailauth.NewIdentityAdapter(accounts),
+		mailClient,
+		clock.System{},
+		cfg.AppBaseURL,
+		logger,
+	)
 	listener, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		return err
@@ -347,6 +386,7 @@ func serveDatabase() error {
 			accounts,
 			library,
 			models,
+			httpapi.WithEmailAuth(emailAuthSvc),
 			httpapi.WithQA(qaSvc),
 			httpapi.WithReading(readingSvc),
 			httpapi.WithChunks(chunkSvc),

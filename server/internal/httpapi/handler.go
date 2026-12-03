@@ -51,6 +51,7 @@ func WithRequestLogSink(sink applog.RequestLogSink) Option {
 
 type handler struct {
 	svc           *account.Service
+	emailAuth     EmailAuthBackend
 	kb            KnowledgeBackend
 	qa            QABackend
 	reading       ReadingBackend
@@ -108,7 +109,8 @@ func (h *handler) register(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, user.Public())
+	pub := user.Public()
+	h.writeRegisterResult(w, r, pub.ID, pub.Email, pub.Name, pub.Role, pub.EmailVerified, pub.StorageBytes, pub)
 }
 
 func (h *handler) login(w http.ResponseWriter, r *http.Request) {

@@ -313,6 +313,99 @@ func (s *Service) ResetPassword(ctx context.Context, email, password string) err
 	return nil
 }
 
+func (s *Service) FindByEmail(ctx context.Context, email string) (User, bool, error) {
+	email = normalizeEmail(email)
+	if !emailOK(email) {
+		return User{}, false, nil
+	}
+	var (
+		u        User
+		verified *time.Time
+		invalid  *time.Time
+	)
+	err := s.Pool.QueryRow(ctx, `
+		SELECT id::text, email, name, role, email_verified_at, storage_bytes, tokens_invalid_before
+		FROM users WHERE email = $1`, email).
+		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &verified, &u.StorageBytes, &invalid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, false, nil
+	}
+	if err != nil {
+		return User{}, false, err
+	}
+	u.Verified = verified != nil
+	u.InvalidBefore = invalid
+	return u, true, nil
+}
+
+func (s *Service) FindByID(ctx context.Context, userID string) (User, bool, error) {
+	uid, ok := db.UUID(userID)
+	if !ok {
+		return User{}, false, nil
+	}
+	var (
+		u        User
+		verified *time.Time
+		invalid  *time.Time
+	)
+	err := s.Pool.QueryRow(ctx, `
+		SELECT id::text, email, name, role, email_verified_at, storage_bytes, tokens_invalid_before
+		FROM users WHERE id = $1`, uid).
+		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &verified, &u.StorageBytes, &invalid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, false, nil
+	}
+	if err != nil {
+		return User{}, false, err
+	}
+	u.Verified = verified != nil
+	u.InvalidBefore = invalid
+	return u, true, nil
+}
+
+func (s *Service) MarkEmailVerified(ctx context.Context, userID string, at time.Time) error {
+	uid, ok := db.UUID(userID)
+	if !ok {
+		return apperr.ErrUnauthenticated
+	}
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE users
+		SET email_verified_at = COALESCE(email_verified_at, $2)
+		WHERE id = $1`, uid, at.UTC())
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return apperr.ErrUnauthenticated
+	}
+	return nil
+}
+
+func (s *Service) ResetPasswordByID(ctx context.Context, userID, newPassword string) error {
+	if !PasswordOK(newPassword) {
+		return apperr.ErrPasswordWeak
+	}
+	uid, ok := db.UUID(userID)
+	if !ok {
+		return apperr.ErrUnauthenticated
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), s.Cost)
+	if err != nil {
+		return apperr.ErrPasswordWeak
+	}
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE users
+		SET password_hash = $2, tokens_invalid_before = $3, session_version = session_version + 1
+		WHERE id = $1`, uid, string(hash), s.Clock.Now())
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return apperr.ErrUnauthenticated
+	}
+	return nil
+}
+
 func normalizeEmail(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }

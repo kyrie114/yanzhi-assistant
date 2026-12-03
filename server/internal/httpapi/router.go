@@ -53,6 +53,9 @@ func (h *handler) registerDomainRoutes(mux *http.ServeMux) {
 	if h.suggest != nil {
 		h.registerSuggestionRoutes(mux)
 	}
+	if h.emailAuth != nil {
+		h.registerEmailAuthRoutes(mux)
+	}
 }
 
 func (h *handler) authorize(w http.ResponseWriter, r *http.Request, act string) (account.Caller, bool) {

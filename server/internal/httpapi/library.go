@@ -96,7 +96,7 @@ func (h *libraryHandler) register(w http.ResponseWriter, r *http.Request) {
 		h.domain.writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, user)
+	h.domain.writeRegisterResult(w, r, user.ID, user.Email, user.Name, user.Role, user.EmailVerified, user.StorageBytes, user)
 }
 
 func (h *libraryHandler) login(w http.ResponseWriter, r *http.Request) {

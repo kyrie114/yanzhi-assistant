@@ -39,6 +39,12 @@ type Config struct {
 	CORSOrigin        string
 	WebSearchEndpoint string
 	WebSearchAPIKey   string
+	SMTPHost          string
+	SMTPPort          int
+	SMTPUser          string
+	SMTPPass          string
+	SMTPFrom          string
+	AppBaseURL        string
 }
 
 func Load() (Config, error) {
@@ -70,6 +76,12 @@ func Load() (Config, error) {
 		CORSOrigin:        env("CORS_ORIGIN", "http://localhost:5173"),
 		WebSearchEndpoint: os.Getenv("WEB_SEARCH_ENDPOINT"),
 		WebSearchAPIKey:   os.Getenv("WEB_SEARCH_API_KEY"),
+		SMTPHost:          os.Getenv("SMTP_HOST"),
+		SMTPPort:          envInt("SMTP_PORT", 587),
+		SMTPUser:          os.Getenv("SMTP_USER"),
+		SMTPPass:          os.Getenv("SMTP_PASS"),
+		SMTPFrom:          env("SMTP_FROM", "noreply@yanzhi.local"),
+		AppBaseURL:        env("APP_BASE_URL", "http://localhost:5173"),
 	}
 	secret := os.Getenv("JWT_SECRET")
 	if secret == "" {

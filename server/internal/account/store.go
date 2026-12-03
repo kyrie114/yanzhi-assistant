@@ -78,6 +78,22 @@ func (m *MemoryStore) UpdatePassword(id, expectedHash, hash string, invalidBefor
 	return nil
 }
 
+// ResetPasswordByID updates passwordHash and invalidates prior sessions via SessionVersion & TokensInvalidBefore.
+func (m *MemoryStore) ResetPasswordByID(id, hash string, invalidBefore time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	user, ok := m.byID[id]
+	if !ok {
+		return ErrUnauthenticated
+	}
+	user.PasswordHash = hash
+	user.SessionVersion++
+	t := invalidBefore
+	user.TokensInvalidBefore = &t
+	m.byID[id] = user
+	return nil
+}
+
 func (m *MemoryStore) Revoke(jti, userID string, expiresAt time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
