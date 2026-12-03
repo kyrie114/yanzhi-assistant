@@ -1,15 +1,18 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
-	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
 	"yanzhi/server/internal/apperr"
 	"yanzhi/server/internal/platform/docreader"
+	"yanzhi/server/internal/platform/fetch"
 	"yanzhi/server/internal/provider"
 )
 
@@ -155,22 +158,60 @@ func TestRecognizeMultimodal_StandaloneImage(t *testing.T) {
 	}
 }
 
+type stubRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f stubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 func TestFetchWebPage_ValidationAndFailures(t *testing.T) {
 	if _, err := FetchWebPage(context.Background(), "http://127.0.0.1/secret", nil); err == nil || !strings.Contains(err.Error(), apperr.MsgWebFetchFailed) {
 		t.Fatalf("expected SSRF failure with MsgWebFetchFailed, got %v", err)
 	}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/auth" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
+	checker := &fetch.Checker{
+		LookupIP: func(_ context.Context, _ string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		},
+	}
+	respWith := func(code int, body string) *http.Response {
+		return &http.Response{
+			StatusCode: code,
+			Body:       io.NopCloser(strings.NewReader(body)),
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("<html><body>ok</body></html>"))
-	}))
-	defer srv.Close()
+	}
 
-	// Note: FetchWebPage blocks loopback 127.0.0.1 via fetch.Check; test reasonForParse mapping here too.
+	okClient := &http.Client{Transport: stubRoundTripper(func(*http.Request) (*http.Response, error) {
+		return respWith(http.StatusOK, "<html><body>clean paper</body></html>"), nil
+	})}
+	got, err := fetchWebPageWithChecker(context.Background(), "https://public.example/paper", okClient, checker)
+	if err != nil || !strings.Contains(string(got), "clean paper") {
+		t.Fatalf("expected clean web body, got %q err=%v", string(got), err)
+	}
+
+	for _, tc := range []struct {
+		code int
+		body string
+	}{
+		{http.StatusUnauthorized, ""},
+		{http.StatusForbidden, ""},
+		{http.StatusInternalServerError, "oops"},
+		{http.StatusOK, ""},
+		{http.StatusOK, string(bytes.Repeat([]byte("a"), maxWebFetchBytes+5))},
+	} {
+		cl := &http.Client{Transport: stubRoundTripper(func(*http.Request) (*http.Response, error) {
+			return respWith(tc.code, tc.body), nil
+		})}
+		if _, err := fetchWebPageWithChecker(context.Background(), "https://public.example/paper", cl, checker); err == nil || !strings.Contains(err.Error(), apperr.MsgWebFetchFailed) {
+			t.Fatalf("expected MsgWebFetchFailed for status=%d len=%d, got err=%v", tc.code, len(tc.body), err)
+		}
+	}
+
+	if sniffImageContentType([]byte("\x89PNG\r\n\x1a\n")) != "image/png" ||
+		sniffImageContentType([]byte{0xff, 0xd8, 0xff}) != "image/jpeg" ||
+		sniffImageContentType([]byte("RIFF\x00\x00\x00\x00WEBP")) != "image/webp" {
+		t.Fatal("unexpected sniffImageContentType result")
+	}
 	if reasonForParse("TRANSCRIBE_FAILED") != apperr.MsgTranscribeFailed {
 		t.Fatal("expected MsgTranscribeFailed")
 	}

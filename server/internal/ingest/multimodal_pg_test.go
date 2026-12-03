@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,13 +55,22 @@ func TestMultimodalIngestPG_ScannedPDF_Table_ImageTimeout_And_Audio(t *testing.T
 	defer embedSrv.Close()
 
 	var visionMode = "ok"
+	var visionCalls atomic.Int32
 	visionSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if visionMode == "fail" {
 			w.WriteHeader(http.StatusGatewayTimeout)
 			return
 		}
+		n := visionCalls.Add(1)
+		content := strings.Repeat("A", 40)
+		if n == 2 {
+			content = "OCR-SENTENCE-42"
+		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"Scanned page sentence OCR-SENTENCE-42"}}],"usage":{"prompt_tokens":12,"completion_tokens":6}}`))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": content}}},
+			"usage":   map[string]int{"prompt_tokens": 12, "completion_tokens": 6},
+		})
 	}))
 	defer visionSrv.Close()
 
@@ -133,7 +143,7 @@ func TestMultimodalIngestPG_ScannedPDF_Table_ImageTimeout_And_Audio(t *testing.T
 		Files:  store,
 		Models: models,
 		AI:     provider.Client{HTTP: &http.Client{Timeout: 2 * time.Second}},
-		Chunk:  DefaultConfig(),
+		Chunk:  Config{Min: 10, Max: 40, Overlap: 0, ParentMin: 100, ParentMax: 200},
 		Parser: stubDocParser{fn: func(_ context.Context, in docreader.ParseInput) (docreader.Result, error) {
 			switch in.SourceType {
 			case "pdf":

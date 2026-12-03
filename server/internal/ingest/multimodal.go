@@ -35,11 +35,18 @@ type LoadVisionFn func(ctx context.Context) (provider.Remote, error)
 
 // FetchWebPage downloads a public HTTP(S) page using SSRF protections and a 20 MB cap.
 func FetchWebPage(ctx context.Context, rawURL string, client *http.Client) ([]byte, error) {
-	if err := fetch.Check(ctx, rawURL); err != nil {
+	return fetchWebPageWithChecker(ctx, rawURL, client, fetch.DefaultChecker)
+}
+
+func fetchWebPageWithChecker(ctx context.Context, rawURL string, client *http.Client, checker *fetch.Checker) ([]byte, error) {
+	if checker == nil {
+		checker = fetch.DefaultChecker
+	}
+	if err := checker.Check(ctx, rawURL); err != nil {
 		return nil, fmt.Errorf("%s: %w", apperr.MsgWebFetchFailed, err)
 	}
 	if client == nil {
-		client = fetch.SafeHTTPClient(15*time.Second, fetch.DefaultChecker)
+		client = fetch.SafeHTTPClient(15*time.Second, checker)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
