@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseQASession } from '../src/api/types';
 import type { SSEMessage } from '../src/lib/sse';
 import { applyEvent, createInitialTurnState, failTurnState } from '../src/lib/turn';
 
@@ -199,5 +200,98 @@ describe('applyEvent', () => {
       message: '续传连接超时',
       requestId: '',
     });
+  });
+
+  it('handles web-only external_sources separately from KB citations', () => {
+    const state = runEvents([
+      {
+        id: 1,
+        event: 'retrieval',
+        data: JSON.stringify({
+          items: [
+            {
+              alias: 'w1',
+              origin: 'web',
+              title: '公开文档',
+              url: 'https://example.org/spec',
+              label: '公开文档',
+              page: 0,
+              graph_supplement: false,
+            },
+          ],
+        }),
+      },
+      { id: 2, event: 'token', data: JSON.stringify({ text: '参考公开网页。' }) },
+      { id: 3, event: 'citations', data: JSON.stringify({ items: [] }) },
+      {
+        id: 4,
+        event: 'external_sources',
+        data: JSON.stringify({
+          items: [{ alias: 'w1', title: '公开文档', url: 'https://example.org/spec' }],
+        }),
+      },
+      {
+        id: 5,
+        event: 'done',
+        data: JSON.stringify({
+          session_id: 'sess-web',
+          answer_kind: 'web',
+          rewritten: false,
+          reranked: false,
+        }),
+      },
+    ]);
+
+    expect(state.phase).toBe('done');
+    expect(state.retrieval).toHaveLength(1);
+    expect(state.retrieval[0]?.origin).toBe('web');
+    expect(state.citations).toEqual([]);
+    expect(state.externalSources).toEqual([
+      { alias: 'w1', title: '公开文档', url: 'https://example.org/spec' },
+    ]);
+    expect(state.doneMeta?.answerKind).toBe('web');
+  });
+
+  it('parses persisted web_search and separated external_sources in QASession', () => {
+    const session = parseQASession({
+      id: 'sess-1',
+      title: '网页补充会话',
+      created_at: '2026-12-03T03:00:00Z',
+      updated_at: '2026-12-03T03:01:00Z',
+      turns: [
+        {
+          id: 'turn-1',
+          question: 'What is LoRA?',
+          answer: '结合资料与网页回答。',
+          answer_kind: 'kb',
+          rewritten: false,
+          reranked: false,
+          web_search: true,
+          created_at: '2026-12-03T03:01:00Z',
+          citations: [
+            {
+              chunk_id: 'c1',
+              document_id: 'd1',
+              label: 'LoRA 论文, 第 2 页',
+              origin: 'kb',
+              graph_supplement: false,
+            },
+          ],
+          external_sources: [
+            {
+              title: 'ArXiv Abstract',
+              url: 'https://arxiv.org/abs/2106.09685',
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(session.turns).toHaveLength(1);
+    expect(session.turns[0]?.webSearch).toBe(true);
+    expect(session.turns[0]?.citations).toHaveLength(1);
+    expect(session.turns[0]?.externalSources).toEqual([
+      { title: 'ArXiv Abstract', url: 'https://arxiv.org/abs/2106.09685' },
+    ]);
   });
 });

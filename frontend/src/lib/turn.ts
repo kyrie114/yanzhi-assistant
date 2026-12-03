@@ -3,9 +3,11 @@ import {
   optBoolean,
   optString,
   parseCitation,
+  parseExternalSource,
   parseRetrievalItem,
   type AnswerKind,
   type Citation,
+  type ExternalSource,
   type RetrievalItem,
   type UnknownRecord,
 } from '../api/types';
@@ -34,6 +36,7 @@ export interface TurnState {
   retrieval: RetrievalItem[];
   answer: string;
   citations: Citation[];
+  externalSources: ExternalSource[];
   error: TurnError | null;
   doneMeta: TurnDoneMeta | null;
   lastEventId: number | null;
@@ -47,6 +50,7 @@ export function createInitialTurnState(turnId: string | null = null): TurnState 
     retrieval: [],
     answer: '',
     citations: [],
+    externalSources: [],
     error: null,
     doneMeta: null,
     lastEventId: null,
@@ -58,7 +62,7 @@ function isProgressStage(val: unknown): val is ProgressStage {
 }
 
 function parseAnswerKind(val: unknown): AnswerKind {
-  if (val === 'kb' || val === 'smalltalk' || val === 'refused') {
+  if (val === 'kb' || val === 'faq' || val === 'web' || val === 'smalltalk' || val === 'refused') {
     return val;
   }
   return 'kb';
@@ -77,7 +81,7 @@ const EVENT_HANDLERS: Readonly<Record<string, EventHandler>> = {
     const rawItems = Array.isArray(payload.items) ? payload.items : [];
     const items: RetrievalItem[] = [];
     for (const item of rawItems) {
-      if (isRecord(item) && typeof item.chunk_id === 'string') {
+      if (isRecord(item) && (typeof item.chunk_id === 'string' || item.origin === 'web')) {
         items.push(parseRetrievalItem(item));
       }
     }
@@ -106,6 +110,19 @@ const EVENT_HANDLERS: Readonly<Record<string, EventHandler>> = {
       }
     }
     return { ...state, citations: items };
+  },
+  external_sources(state, payload) {
+    const rawItems = Array.isArray(payload.items) ? payload.items : [];
+    const items: ExternalSource[] = [];
+    for (const item of rawItems) {
+      if (isRecord(item)) {
+        const parsed = parseExternalSource(item);
+        if (parsed.title && parsed.url) {
+          items.push(parsed);
+        }
+      }
+    }
+    return { ...state, externalSources: items };
   },
   error(state, payload) {
     const code = optString(payload, 'code', 'INTERNAL_ERROR');

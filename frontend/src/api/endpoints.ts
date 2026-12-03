@@ -533,7 +533,7 @@ export function deleteQASession(sessionId: string): Promise<void> {
 
 export function startQATurnStream(
   sessionId: string,
-  input: { question: string; scope: QAScope },
+  input: { question: string; scope: QAScope; webSearch?: boolean },
   signal?: AbortSignal,
 ): Promise<SSEConnection> {
   return openSSE(`/api/v1/qa/sessions/${encodeURIComponent(sessionId)}/turns`, {
@@ -541,7 +541,7 @@ export function startQATurnStream(
     body: {
       question: input.question,
       scope: serializeScope(input.scope),
-      web_search: false,
+      web_search: Boolean(input.webSearch),
     },
     signal,
   });

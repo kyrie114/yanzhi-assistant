@@ -57,6 +57,7 @@ const selectedTagIds = ref<string[]>([]);
 const selectedDocIds = ref<string[]>([]);
 
 const questionInput = ref('');
+const webSearch = ref(false);
 const suggestions = ref<string[]>([]);
 const suggestionsUnsupported = ref(false);
 const askedQuestion = ref('');
@@ -309,10 +310,13 @@ async function onAsk(): Promise<void> {
     state: createInitialTurnState(null),
   };
 
+  const useWebSearch = webSearch.value;
+  webSearch.value = false;
+
   try {
     const conn = await startQATurnStream(
       targetSessionId,
-      { question, scope: scopeResult.scope },
+      { question, scope: scopeResult.scope, webSearch: useWebSearch },
       signal,
     );
     turnId = conn.turnId;
@@ -589,8 +593,14 @@ onBeforeUnmount(() => {
               本次检索（{{ retrievalHistory[turn.id]?.length }} 条候选）{{ showRetrieval ? '▾' : '▸' }}
             </button>
             <ul v-if="showRetrieval" style="margin: 0; padding-left: 18px">
-              <li v-for="item in retrievalHistory[turn.id]" :key="item.alias + item.chunkId">
+              <li
+                v-for="item in retrievalHistory[turn.id]"
+                :key="item.alias + (item.chunkId || item.url || '')"
+              >
                 <span>[{{ item.alias }}] {{ item.label }}</span>
+                <span v-if="item.origin === 'web'" class="badge badge-info" style="margin-left: 6px">
+                  公开网页
+                </span>
                 <span v-if="item.graphSupplement" class="badge badge-warn" style="margin-left: 6px">
                   图谱补充
                 </span>
@@ -604,12 +614,14 @@ onBeforeUnmount(() => {
             <span>{{ formatBeijingTime(turn.createdAt) }}</span>
             <span v-if="turn.answerKind === 'refused'" class="badge badge-warn">未找到依据</span>
             <span v-if="turn.answerKind === 'faq'" class="badge badge-info">来自 FAQ</span>
+            <span v-if="turn.answerKind === 'web'" class="badge badge-info">公开网页补充</span>
             <span v-if="turn.answerKind === 'smalltalk'" class="badge">寒暄</span>
+            <span v-if="turn.webSearch" class="badge">已开启网页检索</span>
             <span v-if="turn.rewritten" class="badge badge-info">已改写查询</span>
             <span v-if="turn.reranked" class="badge badge-info">已重排</span>
           </div>
 
-          <CitationList :citations="turn.citations" />
+          <CitationList :citations="turn.citations" :external-sources="turn.externalSources" />
         </article>
       </template>
 
@@ -630,8 +642,14 @@ onBeforeUnmount(() => {
             本次检索（{{ liveTurn.state.retrieval.length }} 条候选）{{ showRetrieval ? '▾' : '▸' }}
           </button>
           <ul v-if="showRetrieval" style="margin: 0; padding-left: 18px">
-            <li v-for="item in liveTurn.state.retrieval" :key="item.alias + item.chunkId">
+            <li
+              v-for="item in liveTurn.state.retrieval"
+              :key="item.alias + (item.chunkId || item.url || '')"
+            >
               <span>[{{ item.alias }}] {{ item.label }}</span>
+              <span v-if="item.origin === 'web'" class="badge badge-info" style="margin-left: 6px">
+                公开网页
+              </span>
               <span v-if="item.graphSupplement" class="badge badge-warn" style="margin-left: 6px">
                 图谱补充
               </span>
@@ -651,7 +669,10 @@ onBeforeUnmount(() => {
           </span>
         </div>
 
-        <CitationList :citations="liveTurn.state.citations" />
+        <CitationList
+          :citations="liveTurn.state.citations"
+          :external-sources="liveTurn.state.externalSources"
+        />
       </article>
 
       <div v-if="suggestions.length > 0" class="card" style="margin-bottom: 0">
@@ -683,19 +704,25 @@ onBeforeUnmount(() => {
             :disabled="isStreaming"
           />
         </div>
-        <div class="form-inline" style="justify-content: flex-end">
-          <button
-            v-if="isStreaming"
-            type="button"
-            class="btn btn-danger-outline"
-            :disabled="stopping"
-            @click="onStop"
-          >
-            {{ stopping ? '正在停止…' : '停止生成' }}
-          </button>
-          <button type="submit" class="btn btn-primary" :disabled="isStreaming">
-            {{ isStreaming ? '生成中…' : '发送提问' }}
-          </button>
+        <div class="form-inline" style="justify-content: space-between">
+          <label class="form-inline" style="cursor: pointer">
+            <input v-model="webSearch" type="checkbox" :disabled="isStreaming" />
+            <span>本次提问补充公开网页检索</span>
+          </label>
+          <div class="form-inline">
+            <button
+              v-if="isStreaming"
+              type="button"
+              class="btn btn-danger-outline"
+              :disabled="stopping"
+              @click="onStop"
+            >
+              {{ stopping ? '正在停止…' : '停止生成' }}
+            </button>
+            <button type="submit" class="btn btn-primary" :disabled="isStreaming">
+              {{ isStreaming ? '生成中…' : '发送提问' }}
+            </button>
+          </div>
         </div>
       </form>
     </section>

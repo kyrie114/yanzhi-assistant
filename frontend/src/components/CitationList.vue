@@ -3,11 +3,26 @@ import { computed, reactive, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import { getChunkDetail } from '../api/endpoints';
 import { ApiError } from '../api/http';
-import type { ChunkDetail, Citation } from '../api/types';
+import type { ChunkDetail, Citation, ExternalSource } from '../api/types';
 
-const props = defineProps<{
-  citations: Citation[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    citations: Citation[];
+    externalSources?: ExternalSource[];
+  }>(),
+  {
+    externalSources: () => [],
+  },
+);
+
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 const selectedKey = ref<string | null>(null);
 const loadingKey = ref<string | null>(null);
@@ -66,23 +81,46 @@ async function toggleCitation(c: Citation, idx: number): Promise<void> {
 </script>
 
 <template>
-  <div v-if="citations.length > 0" class="citation-section">
-    <div class="muted" style="margin-bottom: 6px; font-weight: 600">出处</div>
-    <div class="tag-chip-list">
-      <template v-for="(c, idx) in citations" :key="keyOf(c, idx)">
-        <span v-if="c.origin === 'faq'" class="badge badge-info">{{ c.label || '来自 FAQ' }}</span>
-        <span v-else-if="isDeleted(c)" class="badge">来源已删除</span>
-        <button
-          v-else
-          type="button"
-          class="citation-btn"
-          :class="{ active: selectedKey === keyOf(c, idx) }"
-          @click="toggleCitation(c, idx)"
-        >
-          <span>{{ c.label }}</span>
-          <span v-if="c.graphSupplement" class="badge badge-warn">图谱补充</span>
-        </button>
-      </template>
+  <div v-if="citations.length > 0 || externalSources.length > 0" class="citation-section">
+    <template v-if="citations.length > 0">
+      <div class="muted" style="margin-bottom: 6px; font-weight: 600">库内出处</div>
+      <div class="tag-chip-list">
+        <template v-for="(c, idx) in citations" :key="keyOf(c, idx)">
+          <span v-if="c.origin === 'faq'" class="badge badge-info">{{ c.label || '来自 FAQ' }}</span>
+          <span v-else-if="isDeleted(c)" class="badge">来源已删除</span>
+          <button
+            v-else
+            type="button"
+            class="citation-btn"
+            :class="{ active: selectedKey === keyOf(c, idx) }"
+            @click="toggleCitation(c, idx)"
+          >
+            <span>{{ c.label }}</span>
+            <span v-if="c.graphSupplement" class="badge badge-warn">图谱补充</span>
+          </button>
+        </template>
+      </div>
+    </template>
+    <div v-else class="muted" style="margin-bottom: 6px">
+      库内出处：无（未在知识库中找到直接依据）
+    </div>
+
+    <div v-if="externalSources.length > 0" style="margin-top: 10px">
+      <div class="muted" style="margin-bottom: 6px; font-weight: 600">公开网页参考</div>
+      <div class="tag-chip-list">
+        <template v-for="(src, idx) in externalSources" :key="src.url + idx">
+          <a
+            v-if="isSafeHttpUrl(src.url)"
+            :href="src.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="citation-btn"
+          >
+            {{ src.title }}
+          </a>
+          <span v-else class="badge">{{ src.title }}</span>
+        </template>
+      </div>
     </div>
 
     <div v-if="selectedKey && loadingKey === selectedKey" class="citation-detail muted">

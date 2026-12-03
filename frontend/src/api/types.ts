@@ -2,7 +2,7 @@ import type { DocStatus } from '../lib/status';
 
 export type UserRole = '注册用户' | '系统管理员';
 export type GraphStatus = '待抽取' | '抽取中' | '已完成' | '失败';
-export type AnswerKind = 'kb' | 'faq' | 'smalltalk' | 'refused';
+export type AnswerKind = 'kb' | 'faq' | 'web' | 'smalltalk' | 'refused';
 export type ModelKind = 'chat' | 'embedding' | 'rerank' | 'vision';
 export type CitationStyle = 'bibtex' | 'gbt7714';
 export type GBTVersion = '2025' | '2015';
@@ -234,6 +234,12 @@ export type QAScope =
   | { type: 'tags'; tagIds: string[] }
   | { type: 'documents'; documentIds: string[] };
 
+export interface ExternalSource {
+  alias?: string;
+  title: string;
+  url: string;
+}
+
 export interface Citation {
   chunkId: string | null;
   documentId: string | null;
@@ -249,8 +255,10 @@ interface QATurn {
   answerKind: AnswerKind;
   rewritten: boolean;
   reranked: boolean;
+  webSearch: boolean;
   createdAt: string;
   citations: Citation[];
+  externalSources: ExternalSource[];
 }
 
 export interface QASession {
@@ -263,10 +271,12 @@ export interface QASession {
 
 export interface RetrievalItem {
   alias: string;
+  origin?: string;
   chunkId: string;
   documentId: string;
   title: string;
   page: number;
+  url?: string;
   label: string;
   graphSupplement: boolean;
 }
@@ -556,7 +566,7 @@ function parseGraphStatus(val: unknown): GraphStatus | null {
 }
 
 function parseAnswerKind(val: unknown): AnswerKind {
-  if (val === 'kb' || val === 'faq' || val === 'smalltalk' || val === 'refused') {
+  if (val === 'kb' || val === 'faq' || val === 'web' || val === 'smalltalk' || val === 'refused') {
     return val;
   }
   return 'kb';
@@ -828,6 +838,16 @@ export function parseUnresolvedReferences(raw: unknown): UnresolvedReferences {
   });
 }
 
+export function parseExternalSource(raw: unknown): ExternalSource {
+  const obj = expectRecord(raw, 'ExternalSource');
+  const alias = optString(obj, 'alias', '');
+  return {
+    ...(alias ? { alias } : {}),
+    title: optString(obj, 'title', ''),
+    url: optString(obj, 'url', ''),
+  };
+}
+
 export function parseCitation(raw: unknown): Citation {
   const obj = expectRecord(raw, 'Citation');
   return {
@@ -842,6 +862,7 @@ export function parseCitation(raw: unknown): Citation {
 function parseQATurn(raw: unknown): QATurn {
   const obj = expectRecord(raw, 'QATurn');
   const rawCites = Array.isArray(obj.citations) ? obj.citations : [];
+  const rawExternal = Array.isArray(obj.external_sources) ? obj.external_sources : [];
   return {
     id: reqString(obj, 'id'),
     question: optString(obj, 'question', ''),
@@ -849,8 +870,10 @@ function parseQATurn(raw: unknown): QATurn {
     answerKind: parseAnswerKind(obj.answer_kind),
     rewritten: optBoolean(obj, 'rewritten', false),
     reranked: optBoolean(obj, 'reranked', false),
+    webSearch: optBoolean(obj, 'web_search', false),
     createdAt: optString(obj, 'created_at', ''),
     citations: rawCites.map(parseCitation),
+    externalSources: rawExternal.map(parseExternalSource),
   };
 }
 
@@ -879,12 +902,16 @@ export function parseQASessionPage(raw: unknown): PageResult<QASession> {
 
 export function parseRetrievalItem(raw: unknown): RetrievalItem {
   const obj = expectRecord(raw, 'RetrievalItem');
+  const origin = optString(obj, 'origin', '');
+  const url = optString(obj, 'url', '');
   return {
     alias: optString(obj, 'alias', ''),
-    chunkId: reqString(obj, 'chunk_id'),
+    ...(origin ? { origin } : {}),
+    chunkId: optString(obj, 'chunk_id', ''),
     documentId: optString(obj, 'document_id', ''),
     title: optString(obj, 'title', ''),
     page: optNumber(obj, 'page', 1),
+    ...(url ? { url } : {}),
     label: optString(obj, 'label', ''),
     graphSupplement: optBoolean(obj, 'graph_supplement', false),
   };
