@@ -1,12 +1,20 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { changePassword, getMe, resendEmailVerification } from '../api/endpoints';
+import {
+  changePassword,
+  createAPIKey,
+  getMe,
+  listAPIKeys,
+  resendEmailVerification,
+  revokeAPIKey,
+} from '../api/endpoints';
 import { ApiError } from '../api/http';
-import type { PublicUser } from '../api/types';
+import type { APIKeyRecord, CreatedAPIKey, PublicUser } from '../api/types';
 import { setEmailVerified, useAuth } from '../auth';
+import { apiKeyStatusLabel, validateAPIKeyName } from '../lib/apikeys';
 import { signOut } from '../lib/logout';
-import { formatBytes } from '../lib/time';
+import { formatBeijingTime, formatBytes } from '../lib/time';
 import { validPassword } from '../lib/validate';
 
 const router = useRouter();
@@ -25,11 +33,36 @@ const confirmPassword = ref('');
 const saving = ref(false);
 const pwError = ref('');
 
+const apiKeys = ref<APIKeyRecord[]>([]);
+const apiKeysLoading = ref(false);
+const apiKeyName = ref('');
+const apiKeyCreating = ref(false);
+const apiKeyError = ref('');
+const newlyCreatedKey = ref<CreatedAPIKey | null>(null);
+const copyNotice = ref('');
+const revokingKeyId = ref<string | null>(null);
+
+async function loadAPIKeys(): Promise<void> {
+  if (user.value?.role !== '注册用户') {
+    return;
+  }
+  apiKeysLoading.value = true;
+  apiKeyError.value = '';
+  try {
+    apiKeys.value = await listAPIKeys();
+  } catch (err) {
+    apiKeyError.value = err instanceof ApiError ? err.message : '加载外部检索密钥失败';
+  } finally {
+    apiKeysLoading.value = false;
+  }
+}
+
 onMounted(async () => {
   try {
     const me = await getMe();
     user.value = me;
     setEmailVerified(me.emailVerified);
+    await loadAPIKeys();
   } catch (err) {
     loadError.value = err instanceof ApiError ? err.message : '加载个人信息失败';
   } finally {
@@ -91,6 +124,50 @@ async function onChangePassword(): Promise<void> {
 
 async function onLogout(): Promise<void> {
   await signOut(router);
+}
+
+async function onCreateAPIKey(): Promise<void> {
+  apiKeyError.value = '';
+  copyNotice.value = '';
+  const v = validateAPIKeyName(apiKeyName.value);
+  if (!v.ok) {
+    apiKeyError.value = v.message;
+    return;
+  }
+  apiKeyCreating.value = true;
+  try {
+    const created = await createAPIKey(v.value);
+    newlyCreatedKey.value = created;
+    apiKeyName.value = '';
+    apiKeys.value = [created, ...apiKeys.value];
+  } catch (err) {
+    apiKeyError.value = err instanceof ApiError ? err.message : '创建检索密钥失败';
+  } finally {
+    apiKeyCreating.value = false;
+  }
+}
+
+async function onRevokeAPIKey(keyId: string): Promise<void> {
+  apiKeyError.value = '';
+  revokingKeyId.value = keyId;
+  try {
+    const updated = await revokeAPIKey(keyId);
+    apiKeys.value = apiKeys.value.map((item) => (item.id === keyId ? updated : item));
+  } catch (err) {
+    apiKeyError.value = err instanceof ApiError ? err.message : '作废密钥失败';
+  } finally {
+    revokingKeyId.value = null;
+  }
+}
+
+async function onCopyAPIKey(rawKey: string): Promise<void> {
+  copyNotice.value = '';
+  try {
+    await navigator.clipboard.writeText(rawKey);
+    copyNotice.value = '已复制到剪贴板';
+  } catch {
+    copyNotice.value = '请手动复制上方完整密钥';
+  }
 }
 </script>
 
@@ -187,5 +264,93 @@ async function onLogout(): Promise<void> {
         </form>
       </section>
     </div>
+
+    <section v-if="user && user.role === '注册用户'" class="card" style="margin-top: 16px">
+      <div class="page-head" style="margin-bottom: 10px">
+        <div>
+          <h2 class="card-title" style="margin-bottom: 4px">外部检索密钥</h2>
+          <p class="muted" style="margin: 0">
+            创建仅用于检索本人已完成知识库资料的 API Key。此密钥无法调用模型配置、下载原文或管理接口。
+          </p>
+        </div>
+      </div>
+
+      <form class="form-inline" style="flex-wrap: wrap; gap: 10px; margin-bottom: 12px" @submit.prevent="onCreateAPIKey">
+        <input
+          id="apikey-name"
+          v-model="apiKeyName"
+          class="input"
+          maxlength="60"
+          placeholder="输入密钥名称（1-60 字符，如：本地检索脚本）"
+          style="min-width: 260px"
+          :disabled="apiKeyCreating"
+        />
+        <button type="submit" class="btn btn-primary" :disabled="apiKeyCreating" data-testid="create-apikey-btn">
+          {{ apiKeyCreating ? '创建中…' : '创建密钥' }}
+        </button>
+      </form>
+
+      <div v-if="apiKeyError" class="alert alert-error">{{ apiKeyError }}</div>
+
+      <div
+        v-if="newlyCreatedKey"
+        class="alert alert-info"
+        data-testid="created-apikey-banner"
+        style="margin-bottom: 12px"
+      >
+        <div style="font-weight: 600; margin-bottom: 6px">请立即复制并妥善保存此密钥，关闭后将不再完整显示：</div>
+        <div class="form-inline" style="flex-wrap: wrap; gap: 8px; align-items: center">
+          <code data-testid="created-apikey-value">{{ newlyCreatedKey.apiKey }}</code>
+          <button type="button" class="btn btn-sm" @click="onCopyAPIKey(newlyCreatedKey.apiKey)">复制密钥</button>
+          <button type="button" class="btn btn-sm" @click="newlyCreatedKey = null">我已保存</button>
+          <span v-if="copyNotice" class="muted" style="font-size: 12px">{{ copyNotice }}</span>
+        </div>
+      </div>
+
+      <div v-if="apiKeysLoading" class="muted">正在加载密钥列表…</div>
+      <div v-else-if="apiKeys.length === 0" class="muted">暂无外部检索密钥。</div>
+      <table v-else class="table" style="width: 100%; border-collapse: collapse">
+        <thead>
+          <tr>
+            <th style="text-align: left; padding: 8px">名称</th>
+            <th style="text-align: left; padding: 8px">前缀</th>
+            <th style="text-align: left; padding: 8px">状态</th>
+            <th style="text-align: left; padding: 8px">创建时间</th>
+            <th style="text-align: left; padding: 8px">最近使用</th>
+            <th style="text-align: right; padding: 8px">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in apiKeys" :key="item.id" :data-testid="`apikey-row-${item.id}`">
+            <td style="padding: 8px">{{ item.name }}</td>
+            <td style="padding: 8px"><code>{{ item.prefix }}</code></td>
+            <td style="padding: 8px">
+              <span
+                class="badge"
+                :class="item.status === 'active' ? 'badge-info' : 'badge-warn'"
+                :data-testid="`apikey-status-${item.id}`"
+              >
+                {{ apiKeyStatusLabel(item.status) }}
+              </span>
+            </td>
+            <td style="padding: 8px">{{ formatBeijingTime(item.createdAt) }}</td>
+            <td style="padding: 8px">{{ item.lastUsedAt ? formatBeijingTime(item.lastUsedAt) : '尚未使用' }}</td>
+            <td style="padding: 8px; text-align: right">
+              <button
+                v-if="item.status === 'active'"
+                type="button"
+                class="btn btn-danger-outline btn-sm"
+                :disabled="revokingKeyId === item.id"
+                :data-testid="`revoke-apikey-${item.id}`"
+                @click="onRevokeAPIKey(item.id)"
+              >
+                {{ revokingKeyId === item.id ? '作废中…' : '作废' }}
+              </button>
+              <span v-else class="muted" style="font-size: 12px">已作废</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
   </div>
 </template>

@@ -66,6 +66,7 @@ type handler struct {
 	graphRetry    GraphRetry
 	docRetry      DocumentRetry
 	suggest       suggestionAPI
+	apiKeys       APIKeyBackend
 	authFn        func(*http.Request) (account.Caller, error)
 	healthProbe   func(context.Context) bool
 	restrictEmail bool

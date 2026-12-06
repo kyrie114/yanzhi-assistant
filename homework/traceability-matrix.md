@@ -46,7 +46,7 @@
 | 26 | FR-23 | US-24 | AC-24-01, AC-24-02, AC-24-03 | 应该 | 单元、接口、端到端（内存态） | `server/internal/observe/log_test.go`、`observe_test.go`、`frontend/tests/observe.test.ts` | 已完成（`/admin/logs` 固定 50 条分页与零敏感脱敏、`/documents/{id}/ingest` 五阶段拆解与 IDOR 404/403 矩阵及前端页面均已实测；PG 集成测试因本地 Docker 离线跳过） |
 | 27 | FR-24 | US-25 | AC-25-01, AC-25-02 | 应该 | 单元、接口、端到端 | `server/internal/platform/mailer/mailer_test.go`、`server/internal/emailauth/{service_test.go,pg_store_test.go}`、`server/internal/httpapi/emailauth_test.go`、`frontend/tests/emailauth.test.ts` | 已完成（24 小时邮箱验证与未验证 403 `EMAIL_UNVERIFIED` 门控、发信失败降级、30 分钟单次密码重置与防枚举探测 503/200、旧密码与旧 JWT 失效、前端验证/找回页及 CI 真实 PostgreSQL 集成测试均已通过） |
 | 28 | FR-25 | US-26 | AC-26-01, AC-26-02 | 可以 | 接口、前端 | server/internal/qa/feedback_test.go, server/internal/httpapi/feedback_test.go, frontend/tests/feedback.test.ts | 已完成 |
-| 29 | FR-26 | US-27 | AC-27-01, AC-27-02 | 可以 | 接口 | server/apikey_test.go | 待开发 |
+| 29 | FR-26 | US-27 | AC-27-01, AC-27-02 | 可以 | 接口、前端 | server/internal/apikey/apikey_test.go, server/internal/httpapi/apikey_test.go, frontend/tests/apikeys.test.ts | 已完成 |
 | 30 | FR-27 | US-28 | AC-28-01, AC-28-02 | 可以 | 接口 | server/sync_test.go | 待开发 |
 | 31 | FR-28 | US-29 | AC-29-01, AC-29-02 | 可以 | 接口 | server/preference_test.go | 待开发 |
 | 32 | FR-29 | US-30 | AC-30-01, AC-30-02, AC-30-03, AC-30-04, AC-30-05, AC-30-06, AC-30-07, AC-30-08 | 应该 | 接口、端到端 | `server/internal/reading/{reading_test.go,pg_store_test.go}`、`server/internal/httpapi/{reading_test.go,nfr_idor_matrix_test.go}`、`frontend/tests/reading.test.ts`、`frontend/e2e/layout-1366.spec.ts` | 已完成（Go 单测与 PG 集成、HTTP/IDOR、Vitest 与 live Compose 实测全绿） |

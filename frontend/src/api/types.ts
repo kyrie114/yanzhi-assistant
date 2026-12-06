@@ -1463,3 +1463,45 @@ export function parseResearchTaskList(raw: unknown): ResearchTask[] {
   const rawItems = Array.isArray(obj.items) ? obj.items : [];
   return rawItems.map(parseResearchTask);
 }
+
+export interface APIKeyRecord {
+  id: string;
+  name: string;
+  prefix: string;
+  status: 'active' | 'revoked';
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface CreatedAPIKey extends APIKeyRecord {
+  apiKey: string;
+}
+
+export function parseAPIKeyRecord(raw: unknown): APIKeyRecord {
+  const obj = expectRecord(raw, 'APIKeyRecord');
+  const rawStatus = optString(obj, 'status', 'active');
+  return {
+    id: reqString(obj, 'id'),
+    name: optString(obj, 'name', ''),
+    prefix: optString(obj, 'prefix', ''),
+    status: rawStatus === 'revoked' ? 'revoked' : 'active',
+    createdAt: optString(obj, 'created_at', ''),
+    lastUsedAt: optNullableString(obj, 'last_used_at'),
+    revokedAt: optNullableString(obj, 'revoked_at'),
+  };
+}
+
+export function parseAPIKeyList(raw: unknown): APIKeyRecord[] {
+  const obj = expectRecord(raw, 'APIKeyList');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  return rawItems.map(parseAPIKeyRecord);
+}
+
+export function parseCreatedAPIKey(raw: unknown): CreatedAPIKey {
+  const obj = expectRecord(raw, 'CreatedAPIKey');
+  return {
+    ...parseAPIKeyRecord(obj),
+    apiKey: reqString(obj, 'api_key'),
+  };
+}

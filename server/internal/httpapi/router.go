@@ -56,6 +56,9 @@ func (h *handler) registerDomainRoutes(mux *http.ServeMux) {
 	if h.emailAuth != nil {
 		h.registerEmailAuthRoutes(mux)
 	}
+	if h.apiKeys != nil {
+		h.registerAPIKeyRoutes(mux)
+	}
 }
 
 func (h *handler) authorize(w http.ResponseWriter, r *http.Request, act string) (account.Caller, bool) {

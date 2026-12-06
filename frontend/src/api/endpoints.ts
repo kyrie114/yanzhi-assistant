@@ -10,6 +10,8 @@ import {
 } from './http';
 import {
   parseAdminLogPage,
+  parseAPIKeyList,
+  parseCreatedAPIKey,
   parseChunkDetail,
   parseChunkItem,
   parseChunkPage,
@@ -53,8 +55,11 @@ import {
   parseWikiPageDetail,
   parseWikiPageSummaryList,
   parseWikiPageVersionList,
+  parseAPIKeyRecord,
   serializeScope,
   type AdminLogPage,
+  type APIKeyRecord,
+  type CreatedAPIKey,
   type ChunkDetail,
   type ChunkItem,
   type ChunkRevision,
@@ -886,6 +891,23 @@ export function openResearchEvents(taskId: string, signal?: AbortSignal): Promis
 
 export function stopResearchTask(taskId: string): Promise<void> {
   return request(`/api/v1/research-tasks/${encodeURIComponent(taskId)}/stop`, noop, {
+    method: 'POST',
+  });
+}
+
+export function listAPIKeys(): Promise<APIKeyRecord[]> {
+  return request('/api/v1/api-keys', parseAPIKeyList);
+}
+
+export function createAPIKey(name: string): Promise<CreatedAPIKey> {
+  return request('/api/v1/api-keys', parseCreatedAPIKey, {
+    method: 'POST',
+    body: { name },
+  });
+}
+
+export function revokeAPIKey(keyId: string): Promise<APIKeyRecord> {
+  return request(`/api/v1/api-keys/${encodeURIComponent(keyId)}/revoke`, parseAPIKeyRecord, {
     method: 'POST',
   });
 }

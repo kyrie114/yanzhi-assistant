@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"yanzhi/server/internal/account"
+	"yanzhi/server/internal/apikey"
 	"yanzhi/server/internal/chunks"
 	"yanzhi/server/internal/citation"
 	"yanzhi/server/internal/emailauth"
@@ -173,6 +174,7 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	obsMem := observe.NewMemoryStore(kbStore, gw)
 	obsSvc := observe.NewService(obsMem)
 	wikiSvc := wiki.NewService(wiki.NewMemoryStore(kbStore), gw)
+	apikeySvc := apikey.NewService(apikey.NewMemoryStore(), kbStore, ret)
 	researchSvc := research.NewService(
 		appCtx,
 		research.NewMemoryStore(),
@@ -205,6 +207,7 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 		httpapi.WithObserve(obsSvc),
 		httpapi.WithWiki(wikiSvc),
 		httpapi.WithResearch(researchSvc),
+		httpapi.WithAPIKeys(apikeySvc),
 		httpapi.WithLogger(logger),
 		httpapi.WithRequestLogSink(obsMem),
 		httpapi.WithEmailRestriction(cfg.restrictEmail),
@@ -360,6 +363,7 @@ func serveDatabase() error {
 	citationSvc := citation.NewService(citation.NewPGStore(pool))
 	obsSvc := observe.NewService(observe.NewPGStore(pool))
 	wikiSvc := wiki.NewService(wiki.NewPGStore(pool), gw)
+	apikeySvc := apikey.NewService(apikey.NewPGStore(pool), library, ret)
 	researchSvc := research.NewService(
 		ctx,
 		research.NewPGStore(pool),
@@ -400,6 +404,7 @@ func serveDatabase() error {
 			httpapi.WithObserve(obsSvc),
 			httpapi.WithWiki(wikiSvc),
 			httpapi.WithResearch(researchSvc),
+			httpapi.WithAPIKeys(apikeySvc),
 			httpapi.WithGraph(graphSvc),
 			httpapi.WithSuggestions(httpapi.NewLiveSuggestions(suggestMemory(models, aiClient, pool, logger, cfg.DocTimeout), library)),
 			httpapi.WithLogger(logger),
