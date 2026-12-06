@@ -1,3 +1,4 @@
+import { buildFeedbackExportQuery, validateFeedbackPayload } from '../lib/feedback';
 import { buildAdminLogsQuery, type AdminLogFilterInput } from '../lib/observe';
 import {
   downloadFileBlob,
@@ -39,6 +40,7 @@ import {
   parseProbeResult,
   parsePublicUser,
   parseRegisterResult,
+  parseQAFeedback,
   parseQASession,
   parseQASessionPage,
   parseReadingPage,
@@ -84,6 +86,9 @@ import {
   type ProbeResult,
   type PublicUser,
   type RegisterResult,
+  type FeedbackRating,
+  type FeedbackReason,
+  type QAFeedback,
   type QAScope,
   type QASession,
   type ReadingPage,
@@ -629,6 +634,16 @@ export function deleteQASession(sessionId: string): Promise<void> {
   });
 }
 
+export function putTurnFeedback(
+  turnId: string,
+  input: { rating: FeedbackRating; reason?: FeedbackReason | '' },
+): Promise<QAFeedback> {
+  return request(`/api/v1/qa/turns/${encodeURIComponent(turnId)}/feedback`, parseQAFeedback, {
+    method: 'PUT',
+    body: validateFeedbackPayload(input.rating, input.reason ?? ''),
+  });
+}
+
 export function startQATurnStream(
   sessionId: string,
   input: { question: string; scope: QAScope; webSearch?: boolean },
@@ -767,6 +782,25 @@ export function testModelConnection(
 export function getAdminLogs(filter: AdminLogFilterInput): Promise<AdminLogPage> {
   const qs = buildAdminLogsQuery(filter).toString();
   return request(`/api/v1/admin/logs?${qs}`, parseAdminLogPage);
+}
+
+export async function downloadAdminFeedbackCSV(filter?: {
+  from?: string;
+  to?: string;
+}): Promise<string> {
+  const qs = buildFeedbackExportQuery({ ...filter, format: 'csv' }).toString();
+  const path = qs ? `/api/v1/admin/feedback/export?${qs}` : '/api/v1/admin/feedback/export';
+  const { blob, filename } = await downloadFileBlob(path);
+  const url = URL.createObjectURL(blob);
+  const resolvedName = filename && filename !== 'document.pdf' ? filename : 'feedback-daily-summary.csv';
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = resolvedName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  return resolvedName;
 }
 
 export function getDocumentIngest(docId: string): Promise<IngestProgress> {

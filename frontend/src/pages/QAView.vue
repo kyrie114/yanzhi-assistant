@@ -11,13 +11,15 @@ import {
   listTags,
   getSuggestedQuestions,
   patchQASession,
+  putTurnFeedback,
   resumeQATurnStream,
   startQATurnStream,
   stopQASession,
 } from '../api/endpoints';
 import { ApiError } from '../api/http';
-import type { Doc, KB, QAScope, QASession, RetrievalItem, Tag } from '../api/types';
+import type { Doc, FeedbackReason, KB, QAFeedback, QAScope, QASession, RetrievalItem, Tag } from '../api/types';
 import CitationList from '../components/CitationList.vue';
+import { FEEDBACK_REASON_OPTIONS, formatFeedbackBadge } from '../lib/feedback';
 import { parseSSE } from '../lib/sse';
 import { formatBeijingTime } from '../lib/time';
 import {
@@ -71,6 +73,10 @@ const liveTurn = ref<LiveTurnView | null>(null);
 const showRetrieval = ref(true);
 const retrievalHistory = ref<Record<string, RetrievalItem[]>>({});
 const stopping = ref(false);
+const feedbackSavingTurnId = ref<string | null>(null);
+const downEditingTurnId = ref<string | null>(null);
+const feedbackError = ref('');
+const feedbackErrorTurnId = ref<string | null>(null);
 
 let streamController: AbortController | null = null;
 
@@ -228,6 +234,58 @@ async function onConfirmDelete(id: string): Promise<void> {
     }
   } catch (err) {
     sidebarError.value = err instanceof ApiError ? err.message : '删除会话失败';
+  }
+}
+
+function updateTurnFeedbackLocal(turnId: string, feedback: QAFeedback): void {
+  if (!activeSession.value) {
+    return;
+  }
+  activeSession.value = {
+    ...activeSession.value,
+    turns: activeSession.value.turns.map((turn) =>
+      turn.id === turnId ? { ...turn, feedback } : turn,
+    ),
+  };
+}
+
+async function onUpvoteTurn(turnId: string): Promise<void> {
+  feedbackError.value = '';
+  feedbackErrorTurnId.value = null;
+  feedbackSavingTurnId.value = turnId;
+  try {
+    const saved = await putTurnFeedback(turnId, { rating: 'up' });
+    updateTurnFeedbackLocal(turnId, saved);
+    if (downEditingTurnId.value === turnId) {
+      downEditingTurnId.value = null;
+    }
+  } catch (err) {
+    feedbackError.value = err instanceof ApiError ? err.message : '保存反馈失败';
+    feedbackErrorTurnId.value = turnId;
+  } finally {
+    feedbackSavingTurnId.value = null;
+  }
+}
+
+function onToggleDownPicker(turnId: string): void {
+  feedbackError.value = '';
+  feedbackErrorTurnId.value = null;
+  downEditingTurnId.value = downEditingTurnId.value === turnId ? null : turnId;
+}
+
+async function onDownvoteTurn(turnId: string, reason: FeedbackReason | ''): Promise<void> {
+  feedbackError.value = '';
+  feedbackErrorTurnId.value = null;
+  feedbackSavingTurnId.value = turnId;
+  try {
+    const saved = await putTurnFeedback(turnId, { rating: 'down', reason });
+    updateTurnFeedbackLocal(turnId, saved);
+    downEditingTurnId.value = null;
+  } catch (err) {
+    feedbackError.value = err instanceof ApiError ? err.message : '保存反馈失败';
+    feedbackErrorTurnId.value = turnId;
+  } finally {
+    feedbackSavingTurnId.value = null;
   }
 }
 
@@ -622,6 +680,79 @@ onBeforeUnmount(() => {
           </div>
 
           <CitationList :citations="turn.citations" :external-sources="turn.externalSources" />
+
+          <div class="feedback-bar" style="margin-top: 10px">
+            <div class="form-inline" style="flex-wrap: wrap; gap: 8px; align-items: center">
+              <button
+                type="button"
+                class="btn btn-sm"
+                :class="{ 'btn-primary': turn.feedback?.rating === 'up' }"
+                :disabled="feedbackSavingTurnId === turn.id"
+                :data-testid="`feedback-up-${turn.id}`"
+                @click="onUpvoteTurn(turn.id)"
+              >
+                点赞
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                :class="{ 'btn-danger': turn.feedback?.rating === 'down' }"
+                :disabled="feedbackSavingTurnId === turn.id"
+                :data-testid="`feedback-down-${turn.id}`"
+                @click="onToggleDownPicker(turn.id)"
+              >
+                点踩
+              </button>
+              <span
+                v-if="turn.feedback"
+                class="badge"
+                :class="turn.feedback.rating === 'up' ? 'badge-info' : 'badge-warn'"
+                :data-testid="`feedback-badge-${turn.id}`"
+              >
+                {{ formatFeedbackBadge(turn.feedback) }}
+              </span>
+            </div>
+
+            <div
+              v-if="downEditingTurnId === turn.id"
+              class="form-inline"
+              style="flex-wrap: wrap; gap: 6px; margin-top: 8px"
+              :data-testid="`feedback-reasons-${turn.id}`"
+            >
+              <button
+                v-for="opt in FEEDBACK_REASON_OPTIONS"
+                :key="opt.value"
+                type="button"
+                class="btn btn-sm"
+                :class="{ 'btn-primary': turn.feedback?.rating === 'down' && turn.feedback?.reason === opt.value }"
+                :disabled="feedbackSavingTurnId === turn.id"
+                :data-testid="`feedback-reason-${turn.id}-${opt.value}`"
+                @click="onDownvoteTurn(turn.id, opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                :disabled="feedbackSavingTurnId === turn.id"
+                :data-testid="`feedback-reason-${turn.id}-none`"
+                @click="onDownvoteTurn(turn.id, '')"
+              >
+                仅点踩提交
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                @click="downEditingTurnId = null"
+              >
+                取消
+              </button>
+            </div>
+
+            <div v-if="feedbackError && feedbackErrorTurnId === turn.id" class="alert alert-error" style="margin-top: 8px">
+              {{ feedbackError }}
+            </div>
+          </div>
         </article>
       </template>
 

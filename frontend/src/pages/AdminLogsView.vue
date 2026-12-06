@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { getAdminLogs } from '../api/endpoints';
+import { downloadAdminFeedbackCSV, getAdminLogs } from '../api/endpoints';
 import { ApiError } from '../api/http';
 import type { AdminLogItem, AdminLogType } from '../api/types';
 import { ADMIN_LOG_PAGE_SIZE, logTypeLabel, totalLogPages } from '../lib/observe';
@@ -21,6 +21,7 @@ const toFilter = ref('');
 const page = ref(1);
 
 const loading = ref(false);
+const exportingFeedback = ref(false);
 const errorMsg = ref('');
 const items = ref<AdminLogItem[]>([]);
 const total = ref(0);
@@ -60,6 +61,21 @@ function onResetFilter(): void {
   void fetchLogs(1);
 }
 
+async function onExportFeedback(): Promise<void> {
+  exportingFeedback.value = true;
+  errorMsg.value = '';
+  try {
+    await downloadAdminFeedbackCSV({
+      from: fromFilter.value,
+      to: toFilter.value,
+    });
+  } catch (err) {
+    errorMsg.value = err instanceof ApiError ? err.message : '导出反馈汇总失败';
+  } finally {
+    exportingFeedback.value = false;
+  }
+}
+
 onMounted(() => {
   void fetchLogs(1);
 });
@@ -71,6 +87,17 @@ onMounted(() => {
       <div>
         <h1 class="page-title">运行日志</h1>
         <p class="muted">按日志类型、用户标识与时间窗口检索脱敏运行摘要，每页固定 {{ ADMIN_LOG_PAGE_SIZE }} 条。</p>
+      </div>
+      <div class="form-inline">
+        <button
+          type="button"
+          class="btn btn-sm"
+          :disabled="exportingFeedback"
+          data-testid="export-feedback-btn"
+          @click="onExportFeedback"
+        >
+          {{ exportingFeedback ? '导出中…' : '导出反馈汇总 (CSV)' }}
+        </button>
       </div>
     </div>
 

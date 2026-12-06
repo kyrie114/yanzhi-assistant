@@ -38,6 +38,7 @@ type Turn struct {
 	CreatedAt       string           `json:"created_at"`
 	Citations       []Citation       `json:"citations"`
 	ExternalSources []ExternalSource `json:"external_sources"`
+	Feedback        *Feedback        `json:"feedback,omitempty"`
 }
 
 // ExternalSource 表示与库内出处分列的公开网页参考条目。
@@ -108,6 +109,8 @@ type Store interface {
 	RecentHistory(ctx context.Context, owner, sessionID string, limit int) ([]HistoryTurn, error)
 	SaveTurn(ctx context.Context, currentSessionTitle string, turn PersistTurn) error
 	TurnExists(ctx context.Context, owner, sessionID, turnID string) (bool, error)
+	PutFeedback(ctx context.Context, owner, turnID, rating, reason string) (Feedback, error)
+	ExportDailyFeedbackSummary(ctx context.Context, from, to *time.Time) ([]FeedbackDailySummary, error)
 }
 
 // Retriever 抽象检索与按范围水合子/父块的最小端口（由 *retrieval.Engine 满足）。

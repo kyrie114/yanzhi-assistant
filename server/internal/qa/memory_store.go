@@ -45,12 +45,23 @@ func WithAliveCheck(fn func(owner, docID, chunkID string) bool) MemoryStoreOptio
 	}
 }
 
+// WithMemoryNow 注入内存存储的时钟函数，便于单测验证按日聚合。
+func WithMemoryNow(fn func() time.Time) MemoryStoreOption {
+	return func(s *MemoryStore) {
+		if fn != nil {
+			s.nowFn = fn
+		}
+	}
+}
+
 // MemoryStore 为单测与 `--in-memory` 模式提供与 PGStore 语义一致的并发安全内存存储。
 type MemoryStore struct {
 	mu         sync.RWMutex
 	sessions   map[string]*memSession
 	turnIndex  map[string]memTurnRef
+	feedbacks  map[string]memFeedback
 	aliveCheck func(owner, docID, chunkID string) bool
+	nowFn      func() time.Time
 }
 
 type memTurnRef struct {
@@ -58,10 +69,20 @@ type memTurnRef struct {
 	sessionID string
 }
 
+type memFeedback struct {
+	turnID    string
+	ownerID   string
+	rating    string
+	reason    string
+	updatedAt time.Time
+}
+
 func NewMemoryStore(opts ...MemoryStoreOption) *MemoryStore {
 	s := &MemoryStore{
 		sessions:  make(map[string]*memSession),
 		turnIndex: make(map[string]memTurnRef),
+		feedbacks: make(map[string]memFeedback),
+		nowFn:     func() time.Time { return time.Now().UTC() },
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -159,10 +180,19 @@ func (s *MemoryStore) GetSession(_ context.Context, owner, id string) (Session, 
 	alive := s.aliveCheck
 	// 先在读锁内拷贝全部值快照，防止在锁外遍历时发生数据竞争，也避免在读锁内回调外部 store。
 	turnsSnap := make([]memTurn, len(sess.Turns))
+	feedbackSnap := make(map[string]Feedback)
 	for i, t := range sess.Turns {
 		tCopy := t
 		tCopy.Citations = append([]PersistCitation(nil), t.Citations...)
 		turnsSnap[i] = tCopy
+		if fb, ok := s.feedbacks[t.ID]; ok {
+			feedbackSnap[t.ID] = Feedback{
+				TurnID:    fb.turnID,
+				Rating:    fb.rating,
+				Reason:    fb.reason,
+				UpdatedAt: clock.Format(fb.updatedAt),
+			}
+		}
 	}
 	s.mu.RUnlock()
 
@@ -201,6 +231,11 @@ func (s *MemoryStore) GetSession(_ context.Context, owner, id string) (Session, 
 			}
 			cites = append(cites, wire)
 		}
+		var fbPtr *Feedback
+		if fb, ok := feedbackSnap[t.ID]; ok {
+			fbCopy := fb
+			fbPtr = &fbCopy
+		}
 		out.Turns = append(out.Turns, Turn{
 			ID:              t.ID,
 			Question:        t.Question,
@@ -212,6 +247,7 @@ func (s *MemoryStore) GetSession(_ context.Context, owner, id string) (Session, 
 			CreatedAt:       clock.Format(t.CreatedAt),
 			Citations:       cites,
 			ExternalSources: ext,
+			Feedback:        fbPtr,
 		})
 	}
 	return out, nil
@@ -253,6 +289,7 @@ func (s *MemoryStore) DeleteSession(_ context.Context, owner, id string) error {
 	}
 	for _, t := range sess.Turns {
 		delete(s.turnIndex, t.ID)
+		delete(s.feedbacks, t.ID)
 	}
 	delete(s.sessions, id)
 	return nil
@@ -327,6 +364,49 @@ func (s *MemoryStore) TurnExists(_ context.Context, owner, sessionID, turnID str
 	defer s.mu.RUnlock()
 	ref, ok := s.turnIndex[turnID]
 	return ok && ref.ownerID == owner && ref.sessionID == sessionID, nil
+}
+
+func (s *MemoryStore) PutFeedback(_ context.Context, owner, turnID, rating, reason string) (Feedback, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ref, ok := s.turnIndex[turnID]
+	if !ok || ref.ownerID != owner {
+		return Feedback{}, apperr.ErrNotFound
+	}
+	now := s.nowFn().UTC()
+	s.feedbacks[turnID] = memFeedback{
+		turnID:    turnID,
+		ownerID:   owner,
+		rating:    rating,
+		reason:    reason,
+		updatedAt: now,
+	}
+	return Feedback{
+		TurnID:    turnID,
+		Rating:    rating,
+		Reason:    reason,
+		UpdatedAt: clock.Format(now),
+	}, nil
+}
+
+func (s *MemoryStore) ExportDailyFeedbackSummary(_ context.Context, from, to *time.Time) ([]FeedbackDailySummary, error) {
+	s.mu.RLock()
+	records := make([]feedbackDailyRecord, 0, len(s.feedbacks))
+	for _, fb := range s.feedbacks {
+		if from != nil && fb.updatedAt.Before(*from) {
+			continue
+		}
+		if to != nil && fb.updatedAt.After(*to) {
+			continue
+		}
+		records = append(records, feedbackDailyRecord{
+			Rating:    fb.rating,
+			Reason:    fb.reason,
+			UpdatedAt: fb.updatedAt,
+		})
+	}
+	s.mu.RUnlock()
+	return aggregateFeedbackDaily(records), nil
 }
 
 // MemoryAliveChecker 返回关联到 knowledge.MemoryStore 的引用存活判断函数。

@@ -108,8 +108,12 @@ func (s *PGStore) GetSession(ctx context.Context, owner, id string) (Session, er
 	item.UpdatedAt = clock.Format(updated)
 
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id::text, question, answer, answer_kind, rewritten, reranked, web_search, created_at
-		FROM qa_turns WHERE session_id = $1 ORDER BY created_at, id`, sessUUID)
+		SELECT t.id::text, t.question, t.answer, t.answer_kind, t.rewritten, t.reranked, t.web_search, t.created_at,
+		       f.rating, f.reason, f.updated_at
+		FROM qa_turns t
+		LEFT JOIN qa_feedback f ON f.turn_id = t.id
+		WHERE t.session_id = $1
+		ORDER BY t.created_at, t.id`, sessUUID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -118,10 +122,23 @@ func (s *PGStore) GetSession(ctx context.Context, owner, id string) (Session, er
 	for rows.Next() {
 		var t Turn
 		var tCreated time.Time
-		if err := rows.Scan(&t.ID, &t.Question, &t.Answer, &t.AnswerKind, &t.Rewritten, &t.Reranked, &t.WebSearch, &tCreated); err != nil {
+		var fRating, fReason pgtype.Text
+		var fUpdated pgtype.Timestamptz
+		if err := rows.Scan(&t.ID, &t.Question, &t.Answer, &t.AnswerKind, &t.Rewritten, &t.Reranked, &t.WebSearch, &tCreated, &fRating, &fReason, &fUpdated); err != nil {
 			return Session{}, err
 		}
 		t.CreatedAt = clock.Format(tCreated)
+		if fRating.Valid {
+			fb := Feedback{
+				TurnID: t.ID,
+				Rating: fRating.String,
+				Reason: fReason.String,
+			}
+			if fUpdated.Valid {
+				fb.UpdatedAt = clock.Format(fUpdated.Time)
+			}
+			t.Feedback = &fb
+		}
 		item.Turns = append(item.Turns, t)
 	}
 	if err := rows.Err(); err != nil {
@@ -328,6 +345,90 @@ func (s *PGStore) TurnExists(ctx context.Context, owner, sessionID, turnID strin
 			WHERE t.id = $1 AND t.session_id = $2 AND s.owner_id = $3
 		)`, turnUUID, sessUUID, ownerUUID).Scan(&exists)
 	return exists, err
+}
+
+func (s *PGStore) PutFeedback(ctx context.Context, owner, turnID, rating, reason string) (Feedback, error) {
+	ownerUUID, okOwner := db.UUID(owner)
+	turnUUID, okTurn := db.UUID(turnID)
+	if !okOwner || !okTurn {
+		return Feedback{}, apperr.ErrNotFound
+	}
+	var out Feedback
+	var outReason pgtype.Text
+	var updatedAt time.Time
+	err := s.Pool.QueryRow(ctx, `
+		INSERT INTO qa_feedback (turn_id, owner_id, rating, reason)
+		SELECT t.id, s.owner_id, $3, $4
+		FROM qa_turns t
+		JOIN qa_sessions s ON s.id = t.session_id
+		WHERE t.id = $1 AND s.owner_id = $2
+		ON CONFLICT (turn_id) DO UPDATE
+		SET rating = EXCLUDED.rating,
+		    reason = EXCLUDED.reason,
+		    updated_at = now()
+		RETURNING turn_id::text, rating, reason, updated_at`,
+		turnUUID, ownerUUID, rating, nullableText(reason)).
+		Scan(&out.TurnID, &out.Rating, &outReason, &updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Feedback{}, apperr.ErrNotFound
+	}
+	if err != nil {
+		return Feedback{}, err
+	}
+	out.Reason = outReason.String
+	out.UpdatedAt = clock.Format(updatedAt)
+	return out, nil
+}
+
+func (s *PGStore) ExportDailyFeedbackSummary(ctx context.Context, from, to *time.Time) ([]FeedbackDailySummary, error) {
+	var fromArg, toArg any
+	if from != nil {
+		fromArg = from.UTC()
+	}
+	if to != nil {
+		toArg = to.UTC()
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT
+			to_char(updated_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS day,
+			COUNT(*) FILTER (WHERE rating = 'up')::int AS up_count,
+			COUNT(*) FILTER (WHERE rating = 'down')::int AS down_count,
+			COUNT(*)::int AS total,
+			COUNT(*) FILTER (WHERE rating = 'down' AND reason = 'wrong_citation')::int AS wrong_citation,
+			COUNT(*) FILTER (WHERE rating = 'down' AND reason = 'off_topic')::int AS off_topic,
+			COUNT(*) FILTER (WHERE rating = 'down' AND reason = 'incomplete')::int AS incomplete,
+			COUNT(*) FILTER (WHERE rating = 'down' AND reason = 'wrong_relation')::int AS wrong_relation,
+			COUNT(*) FILTER (WHERE rating = 'down' AND reason = 'other')::int AS other,
+			COUNT(*) FILTER (WHERE rating = 'down' AND reason IS NULL)::int AS unspecified
+		FROM qa_feedback
+		WHERE ($1::timestamptz IS NULL OR updated_at >= $1)
+		  AND ($2::timestamptz IS NULL OR updated_at <= $2)
+		GROUP BY day
+		ORDER BY day DESC`, fromArg, toArg)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []FeedbackDailySummary{}
+	for rows.Next() {
+		var item FeedbackDailySummary
+		if err := rows.Scan(
+			&item.Date,
+			&item.UpCount,
+			&item.DownCount,
+			&item.Total,
+			&item.Reasons.WrongCitation,
+			&item.Reasons.OffTopic,
+			&item.Reasons.Incomplete,
+			&item.Reasons.WrongRelation,
+			&item.Reasons.Other,
+			&item.Reasons.Unspecified,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 func uuidSliceOrEmpty(ids []string) []pgtype.UUID {

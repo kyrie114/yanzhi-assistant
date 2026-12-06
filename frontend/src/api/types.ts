@@ -3,6 +3,13 @@ import type { DocStatus } from '../lib/status';
 export type UserRole = '注册用户' | '系统管理员';
 export type GraphStatus = '待抽取' | '抽取中' | '已完成' | '失败';
 export type AnswerKind = 'kb' | 'faq' | 'web' | 'smalltalk' | 'refused';
+export type FeedbackRating = 'up' | 'down';
+export type FeedbackReason =
+  | 'wrong_citation'
+  | 'off_topic'
+  | 'incomplete'
+  | 'wrong_relation'
+  | 'other';
 export type ModelKind = 'chat' | 'embedding' | 'rerank' | 'vision';
 
 export type ModelProtocol = 'openai' | 'anthropic' | 'gemini' | 'ollama';
@@ -267,6 +274,13 @@ export interface Citation {
   graphSupplement: boolean;
 }
 
+export interface QAFeedback {
+  turnId: string;
+  rating: FeedbackRating;
+  reason: FeedbackReason | '';
+  updatedAt: string;
+}
+
 interface QATurn {
   id: string;
   question: string;
@@ -278,6 +292,7 @@ interface QATurn {
   createdAt: string;
   citations: Citation[];
   externalSources: ExternalSource[];
+  feedback: QAFeedback | null;
 }
 
 export interface QASession {
@@ -920,6 +935,29 @@ export function parseCitation(raw: unknown): Citation {
   };
 }
 
+export function parseQAFeedback(raw: unknown): QAFeedback {
+  const obj = expectRecord(raw, 'QAFeedback');
+  const rawRating = optString(obj, 'rating', '');
+  const rating: FeedbackRating = rawRating === 'down' ? 'down' : 'up';
+  const rawReason = optString(obj, 'reason', '');
+  let reason: FeedbackReason | '' = '';
+  if (
+    rawReason === 'wrong_citation' ||
+    rawReason === 'off_topic' ||
+    rawReason === 'incomplete' ||
+    rawReason === 'wrong_relation' ||
+    rawReason === 'other'
+  ) {
+    reason = rawReason;
+  }
+  return {
+    turnId: reqString(obj, 'turn_id'),
+    rating,
+    reason,
+    updatedAt: optString(obj, 'updated_at', ''),
+  };
+}
+
 function parseQATurn(raw: unknown): QATurn {
   const obj = expectRecord(raw, 'QATurn');
   const rawCites = Array.isArray(obj.citations) ? obj.citations : [];
@@ -935,6 +973,7 @@ function parseQATurn(raw: unknown): QATurn {
     createdAt: optString(obj, 'created_at', ''),
     citations: rawCites.map(parseCitation),
     externalSources: rawExternal.map(parseExternalSource),
+    feedback: obj.feedback != null ? parseQAFeedback(obj.feedback) : null,
   };
 }
 

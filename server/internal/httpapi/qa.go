@@ -26,6 +26,8 @@ type QABackend interface {
 	StartTurn(ctx context.Context, owner, sessionID, reqID string, in qa.AskInput) (qa.TurnHandle, error)
 	StopSession(ctx context.Context, owner, sessionID string) error
 	ResumeTurn(ctx context.Context, owner, sessionID, turnID string, afterSeq int64) (*qa.StreamSubscription, error)
+	PutTurnFeedback(ctx context.Context, owner, turnID string, in qa.PutFeedbackInput) (qa.Feedback, error)
+	ExportDailyFeedbackSummary(ctx context.Context, q qa.FeedbackExportQuery) ([]qa.FeedbackDailySummary, error)
 }
 
 var _ QABackend = (*qa.Service)(nil)
@@ -45,6 +47,8 @@ func (h *handler) registerQARoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/qa/sessions/{id}/turns", h.startQATurn)
 	mux.HandleFunc("POST /api/v1/qa/sessions/{id}/stop", h.stopQASession)
 	mux.HandleFunc("GET /api/v1/qa/sessions/{id}/turns/{turn_id}/stream", h.resumeQATurnStream)
+	mux.HandleFunc("PUT /api/v1/qa/turns/{turn_id}/feedback", h.putTurnFeedback)
+	mux.HandleFunc("GET /api/v1/admin/feedback/export", h.exportAdminFeedback)
 }
 
 func (h *handler) createQASession(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +199,62 @@ func (h *handler) resumeQATurnStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeSSEStream(w, r, r.PathValue("turn_id"), sub)
+}
+
+func (h *handler) putTurnFeedback(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authorize(w, r, access.ActOpen)
+	if !ok {
+		return
+	}
+	var in qa.PutFeedbackInput
+	if err := decodeJSON(r, &in); err != nil {
+		h.writeErr(w, r, err)
+		return
+	}
+	fb, err := h.qa.PutTurnFeedback(r.Context(), caller.User.ID, r.PathValue("turn_id"), in)
+	if err != nil {
+		h.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, fb)
+}
+
+func (h *handler) exportAdminFeedback(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.authorize(w, r, access.ActAdmin); !ok {
+		return
+	}
+	qv := r.URL.Query()
+	format := strings.ToLower(strings.TrimSpace(qv.Get("format")))
+	if format != "" && format != "csv" && format != "json" {
+		h.writeErr(w, r, apperr.WithDetails("VALIDATION_ERROR", "导出格式仅支持 csv 或 json", map[string]any{"field": "format"}))
+		return
+	}
+	q, err := qa.ParseFeedbackExportQuery(qv.Get("from"), qv.Get("to"))
+	if err != nil {
+		h.writeErr(w, r, err)
+		return
+	}
+	items, err := h.qa.ExportDailyFeedbackSummary(r.Context(), q)
+	if err != nil {
+		h.writeErr(w, r, err)
+		return
+	}
+	if format == "json" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"items":    items,
+			"timezone": "Asia/Shanghai",
+		})
+		return
+	}
+	data, err := qa.FormatFeedbackCSV(items)
+	if err != nil {
+		h.writeErr(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="feedback-daily-summary.csv"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 func writeSSEStream(w http.ResponseWriter, r *http.Request, turnID string, sub *qa.StreamSubscription) {
