@@ -358,14 +358,14 @@ async function onDeletePreference(id: string): Promise<void> {
         </div>
       </div>
 
-      <form class="form-inline" style="flex-wrap: wrap; gap: 10px; margin-bottom: 12px" @submit.prevent="onCreateAPIKey">
+      <form class="form-inline" style="flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px" @submit.prevent="onCreateAPIKey">
         <input
           id="apikey-name"
           v-model="apiKeyName"
           class="input"
           maxlength="60"
           placeholder="输入密钥名称（1-60 字符，如：本地检索脚本）"
-          style="min-width: 260px"
+          style="flex: 1 1 260px; width: auto; min-width: 220px"
           :disabled="apiKeyCreating"
         />
         <button type="submit" class="btn btn-primary" :disabled="apiKeyCreating" data-testid="create-apikey-btn">

@@ -35,7 +35,14 @@ async function onLogout(): Promise<void> {
   <div class="app-shell">
     <header class="app-header">
       <div class="header-left">
-        <RouterLink class="brand" to="/">研智助手</RouterLink>
+        <RouterLink class="brand" to="/">
+          <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2.5" y="3.5" width="19" height="17" rx="3.5" stroke="currentColor" stroke-width="1.8" />
+            <path d="M12 3.5V20.5" stroke="currentColor" stroke-width="1.6" />
+            <path d="M6 8.5H9.5M6 12H9.5M14.5 8.5H18M14.5 12H18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          <span>研智助手</span>
+        </RouterLink>
         <nav v-if="isAuthenticated" class="nav-links" aria-label="主导航">
           <template v-if="isAdmin">
             <RouterLink class="nav-link" to="/admin/models">模型配置</RouterLink>
@@ -53,14 +60,15 @@ async function onLogout(): Promise<void> {
       <div class="header-right">
         <span
           v-if="health"
-          class="badge"
-          :class="health.docreader === 'serving' ? 'badge-success' : 'badge-warn'"
+          class="header-status"
+          :class="health.docreader === 'serving' ? 'is-ready' : 'is-warn'"
           :title="`主服务: ${health.status} / docreader: ${health.docreader}`"
         >
+          <span class="status-dot" aria-hidden="true" />
           {{ health.docreader === 'serving' ? '解析服务就绪' : '解析服务未就绪' }}
         </span>
         <template v-if="isAuthenticated">
-          <span class="badge badge-primary">{{ role }}</span>
+          <span class="header-role">{{ role }}</span>
           <button type="button" class="btn btn-sm" :disabled="loggingOut" @click="onLogout">
             退出
           </button>
