@@ -42,6 +42,7 @@ import (
 	"yanzhi/server/internal/platform/docreader"
 	"yanzhi/server/internal/platform/files"
 	"yanzhi/server/internal/platform/mailer"
+	"yanzhi/server/internal/preference"
 	"yanzhi/server/internal/provider"
 	"yanzhi/server/internal/qa"
 	"yanzhi/server/internal/reading"
@@ -161,8 +162,13 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	)
 	graphMem := graph.NewMemoryStore()
 	faqSvc := faq.NewService(faq.NewMemoryStore(kbStore), gw)
+	prefSvc := preference.NewService(preference.NewMemoryStore())
 	qaStore := qa.NewMemoryStore(qa.WithAliveCheck(qa.MemoryAliveChecker(kbStore)))
-	qaOpts := []qa.Option{qa.WithFAQMatcher(faqSvc)}
+	qaOpts := []qa.Option{
+		qa.WithFAQMatcher(faqSvc),
+		qa.WithPreferences(prefSvc),
+		qa.WithPreferenceObserver(prefSvc),
+	}
 	if cfg.webSearchEndpoint != "" {
 		qaOpts = append(qaOpts, qa.WithWebSearcher(websearch.NewHTTPClient(cfg.webSearchEndpoint, cfg.webSearchAPIKey)))
 	}
@@ -212,6 +218,7 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 		httpapi.WithResearch(researchSvc),
 		httpapi.WithAPIKeys(apikeySvc),
 		httpapi.WithSyncSources(syncSvc),
+		httpapi.WithPreferences(prefSvc),
 		httpapi.WithLogger(logger),
 		httpapi.WithRequestLogSink(obsMem),
 		httpapi.WithEmailRestriction(cfg.restrictEmail),
@@ -355,8 +362,13 @@ func serveDatabase() error {
 		go jobs.Loop(ctx, pool, []string{"graph_extract"}, graphSvc.Extract)
 	}
 	faqSvc := faq.NewService(faq.NewPGStore(pool), gw)
+	prefSvc := preference.NewService(preference.NewPGStore(pool))
 	qaStore := qa.NewPGStore(pool)
-	qaOpts := []qa.Option{qa.WithFAQMatcher(faqSvc)}
+	qaOpts := []qa.Option{
+		qa.WithFAQMatcher(faqSvc),
+		qa.WithPreferences(prefSvc),
+		qa.WithPreferenceObserver(prefSvc),
+	}
 	if cfg.WebSearchEndpoint != "" {
 		qaOpts = append(qaOpts, qa.WithWebSearcher(websearch.NewHTTPClient(cfg.WebSearchEndpoint, cfg.WebSearchAPIKey)))
 	}
@@ -412,6 +424,7 @@ func serveDatabase() error {
 			httpapi.WithResearch(researchSvc),
 			httpapi.WithAPIKeys(apikeySvc),
 			httpapi.WithSyncSources(syncSvc),
+			httpapi.WithPreferences(prefSvc),
 			httpapi.WithGraph(graphSvc),
 			httpapi.WithSuggestions(httpapi.NewLiveSuggestions(suggestMemory(models, aiClient, pool, logger, cfg.DocTimeout), library)),
 			httpapi.WithLogger(logger),

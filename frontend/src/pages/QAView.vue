@@ -2,11 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  confirmPreference,
   createQASession,
+  deletePreference,
   deleteQASession,
   getQASession,
   listDocuments,
   listKBs,
+  listPreferences,
   listQASessions,
   listTags,
   getSuggestedQuestions,
@@ -17,9 +20,10 @@ import {
   stopQASession,
 } from '../api/endpoints';
 import { ApiError } from '../api/http';
-import type { Doc, FeedbackReason, KB, QAFeedback, QAScope, QASession, RetrievalItem, Tag } from '../api/types';
+import type { Doc, FeedbackReason, KB, QAFeedback, QAScope, QASession, RetrievalItem, Tag, UserPreference } from '../api/types';
 import CitationList from '../components/CitationList.vue';
 import { FEEDBACK_REASON_OPTIONS, formatFeedbackBadge } from '../lib/feedback';
+import { preferenceKindLabel } from '../lib/preferences';
 import { parseSSE } from '../lib/sse';
 import { formatBeijingTime } from '../lib/time';
 import {
@@ -77,6 +81,37 @@ const feedbackSavingTurnId = ref<string | null>(null);
 const downEditingTurnId = ref<string | null>(null);
 const feedbackError = ref('');
 const feedbackErrorTurnId = ref<string | null>(null);
+const pendingPreferences = ref<UserPreference[]>([]);
+const prefActingId = ref<string | null>(null);
+
+async function refreshPendingPreferences(): Promise<void> {
+  try {
+    const list = await listPreferences();
+    pendingPreferences.value = list.filter((p) => p.status === 'pending');
+  } catch {
+    // Non-blocking in QA workspace
+  }
+}
+
+async function onConfirmPendingPref(id: string): Promise<void> {
+  prefActingId.value = id;
+  try {
+    await confirmPreference(id);
+    pendingPreferences.value = pendingPreferences.value.filter((p) => p.id !== id);
+  } finally {
+    prefActingId.value = null;
+  }
+}
+
+async function onDismissPendingPref(id: string): Promise<void> {
+  prefActingId.value = id;
+  try {
+    await deletePreference(id);
+    pendingPreferences.value = pendingPreferences.value.filter((p) => p.id !== id);
+  } finally {
+    prefActingId.value = null;
+  }
+}
 
 let streamController: AbortController | null = null;
 
@@ -433,7 +468,7 @@ async function onAsk(): Promise<void> {
           };
         }
         await loadSessionDetail(targetSessionId);
-        await refreshSessions();
+        await Promise.all([refreshSessions(), refreshPendingPreferences()]);
         liveTurn.value = null;
       } else if (finalPhase === 'streaming') {
         liveTurn.value = {
@@ -491,7 +526,12 @@ watch(sessionIdParam, (nextId, prevId) => {
 });
 
 onMounted(async () => {
-  await Promise.all([refreshSessions(), loadResources(), loadSessionDetail(sessionIdParam.value)]);
+  await Promise.all([
+    refreshSessions(),
+    loadResources(),
+    loadSessionDetail(sessionIdParam.value),
+    refreshPendingPreferences(),
+  ]);
 });
 
 onBeforeUnmount(() => {
@@ -556,6 +596,43 @@ onBeforeUnmount(() => {
     </aside>
 
     <section class="qa-main">
+      <div
+        v-if="pendingPreferences.length > 0"
+        class="alert alert-info"
+        data-testid="qa-pending-prefs"
+        style="margin-bottom: 0"
+      >
+        <div style="font-weight: 600; margin-bottom: 6px">检测到可复用的使用偏好（确认后才会在后续会话生效）：</div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <div
+            v-for="pref in pendingPreferences"
+            :key="pref.id"
+            class="form-inline"
+            style="justify-content: space-between"
+          >
+            <span>{{ preferenceKindLabel(pref.kind) }}：<strong>{{ pref.value }}</strong></span>
+            <div class="form-inline" style="gap: 6px">
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                :disabled="prefActingId === pref.id"
+                @click="onConfirmPendingPref(pref.id)"
+              >
+                确认生效
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                :disabled="prefActingId === pref.id"
+                @click="onDismissPendingPref(pref.id)"
+              >
+                忽略删除
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="card" style="margin-bottom: 0">
         <div class="form-inline" style="justify-content: space-between; margin-bottom: 10px">
           <strong>检索范围</strong>

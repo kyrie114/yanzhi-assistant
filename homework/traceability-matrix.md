@@ -48,7 +48,7 @@
 | 28 | FR-25 | US-26 | AC-26-01, AC-26-02 | 可以 | 接口、前端 | server/internal/qa/feedback_test.go, server/internal/httpapi/feedback_test.go, frontend/tests/feedback.test.ts | 已完成 |
 | 29 | FR-26 | US-27 | AC-27-01, AC-27-02 | 可以 | 接口、前端 | server/internal/apikey/apikey_test.go, server/internal/httpapi/apikey_test.go, frontend/tests/apikeys.test.ts | 已完成 |
 | 30 | FR-27 | US-28 | AC-28-01, AC-28-02 | 可以 | 接口、前端 | server/internal/syncsource/sync_test.go, server/internal/httpapi/sync_test.go, frontend/tests/sync.test.ts | 已完成 |
-| 31 | FR-28 | US-29 | AC-29-01, AC-29-02 | 可以 | 接口 | server/preference_test.go | 待开发 |
+| 31 | FR-28 | US-29 | AC-29-01, AC-29-02 | 可以 | 接口、前端 | server/internal/preference/preference_test.go, server/internal/httpapi/preference_test.go, frontend/tests/preferences.test.ts | 已完成 |
 | 32 | FR-29 | US-30 | AC-30-01, AC-30-02, AC-30-03, AC-30-04, AC-30-05, AC-30-06, AC-30-07, AC-30-08 | 应该 | 接口、端到端 | `server/internal/reading/{reading_test.go,pg_store_test.go}`、`server/internal/httpapi/{reading_test.go,nfr_idor_matrix_test.go}`、`frontend/tests/reading.test.ts`、`frontend/e2e/layout-1366.spec.ts` | 已完成（Go 单测与 PG 集成、HTTP/IDOR、Vitest 与 live Compose 实测全绿） |
 
 ## 2 质量需求

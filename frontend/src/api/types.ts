@@ -1568,3 +1568,36 @@ export function parseSyncRunResult(raw: unknown): SyncRunResult {
     message: optString(obj, 'message', ''),
   };
 }
+
+export interface UserPreference {
+  id: string;
+  kind: 'address' | 'language';
+  value: string;
+  status: 'pending' | 'confirmed';
+  sourceText: string | null;
+  createdAt: string;
+  confirmedAt: string | null;
+  updatedAt: string;
+}
+
+export function parseUserPreference(raw: unknown): UserPreference {
+  const obj = expectRecord(raw, 'UserPreference');
+  const rawKind = optString(obj, 'kind', 'language');
+  const rawStatus = optString(obj, 'status', 'pending');
+  return {
+    id: reqString(obj, 'id'),
+    kind: rawKind === 'address' ? 'address' : 'language',
+    value: optString(obj, 'value', ''),
+    status: rawStatus === 'confirmed' ? 'confirmed' : 'pending',
+    sourceText: optNullableString(obj, 'source_text'),
+    createdAt: optString(obj, 'created_at', ''),
+    confirmedAt: optNullableString(obj, 'confirmed_at'),
+    updatedAt: optString(obj, 'updated_at', ''),
+  };
+}
+
+export function parseUserPreferenceList(raw: unknown): UserPreference[] {
+  const obj = expectRecord(raw, 'UserPreferenceList');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  return rawItems.map(parseUserPreference);
+}

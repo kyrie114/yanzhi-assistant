@@ -129,6 +129,10 @@ type PreferenceReader interface {
 	LoadConfirmed(ctx context.Context, owner string) (string, error)
 }
 
+type PreferenceObserver interface {
+	ProposeFromText(ctx context.Context, owner, text string) error
+}
+
 type FAQMatcher interface {
 	Match(ctx context.Context, scope knowledge.ResolvedScope, query string) (answer string, matched bool, err error)
 }

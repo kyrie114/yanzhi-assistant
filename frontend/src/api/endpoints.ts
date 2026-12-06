@@ -45,6 +45,8 @@ import {
   parseSyncRunResult,
   parseSyncSource,
   parseSyncSourceList,
+  parseUserPreference,
+  parseUserPreferenceList,
   parseQAFeedback,
   parseQASession,
   parseQASessionPage,
@@ -104,6 +106,7 @@ import {
   type SyncRunResult,
   type SyncSource,
   type Tag,
+  type UserPreference,
   type UnresolvedReferences,
   type WikiGeneration,
   type WikiPageDetail,
@@ -943,6 +946,37 @@ export function runSyncSource(sourceId: string): Promise<SyncRunResult> {
 
 export function deleteSyncSource(sourceId: string): Promise<void> {
   return request(`/api/v1/sync-sources/${encodeURIComponent(sourceId)}`, noop, {
+    method: 'DELETE',
+  });
+}
+
+export function listPreferences(): Promise<UserPreference[]> {
+  return request('/api/v1/preferences', parseUserPreferenceList);
+}
+
+export function createPreference(input: {
+  kind: 'address' | 'language';
+  value: string;
+  sourceText?: string;
+}): Promise<UserPreference> {
+  return request('/api/v1/preferences', parseUserPreference, {
+    method: 'POST',
+    body: {
+      kind: input.kind,
+      value: input.value,
+      ...(input.sourceText ? { source_text: input.sourceText } : {}),
+    },
+  });
+}
+
+export function confirmPreference(id: string): Promise<UserPreference> {
+  return request(`/api/v1/preferences/${encodeURIComponent(id)}/confirm`, parseUserPreference, {
+    method: 'POST',
+  });
+}
+
+export function deletePreference(id: string): Promise<void> {
+  return request(`/api/v1/preferences/${encodeURIComponent(id)}`, noop, {
     method: 'DELETE',
   });
 }

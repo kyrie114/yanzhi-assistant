@@ -62,6 +62,9 @@ func (h *handler) registerDomainRoutes(mux *http.ServeMux) {
 	if h.syncSources != nil {
 		h.registerSyncSourceRoutes(mux)
 	}
+	if h.prefs != nil {
+		h.registerPreferenceRoutes(mux)
+	}
 }
 
 func (h *handler) authorize(w http.ResponseWriter, r *http.Request, act string) (account.Caller, bool) {

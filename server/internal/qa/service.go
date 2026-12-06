@@ -73,6 +73,10 @@ func WithPreferences(r PreferenceReader) Option {
 	return func(s *Service) { s.prefs = r }
 }
 
+func WithPreferenceObserver(o PreferenceObserver) Option {
+	return func(s *Service) { s.prefObserver = o }
+}
+
 func WithFAQMatcher(m FAQMatcher) Option {
 	return func(s *Service) { s.faq = m }
 }
@@ -111,8 +115,9 @@ type Service struct {
 	urlChecker   func(context.Context, string) error
 
 	// Slice 2/3 可选扩展钩子（默认 nil，不触发未建表依赖）
-	prefs    PreferenceReader
-	faq      FAQMatcher
+	prefs        PreferenceReader
+	prefObserver PreferenceObserver
+	faq          FAQMatcher
 	web      WebSearcher
 	feedback FeedbackRecorder
 }
@@ -250,6 +255,9 @@ func (s *Service) StartTurn(ctx context.Context, owner, sessionID, reqID string,
 	}
 
 	turnID := db.NewID()
+	if s.prefObserver != nil {
+		_ = s.prefObserver.ProposeFromText(ctx, owner, question)
+	}
 	ts, genCtx := s.broker.Register(s.appCtx, owner, sessionID, turnID, s.turnTimeout)
 	sub := ts.Subscribe(0)
 

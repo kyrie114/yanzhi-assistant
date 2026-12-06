@@ -68,6 +68,7 @@ type handler struct {
 	suggest       suggestionAPI
 	apiKeys       APIKeyBackend
 	syncSources   SyncSourceBackend
+	prefs         PreferenceBackend
 	authFn        func(*http.Request) (account.Caller, error)
 	healthProbe   func(context.Context) bool
 	restrictEmail bool
