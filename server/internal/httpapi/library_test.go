@@ -352,15 +352,36 @@ func (s stubModelStore) List(context.Context) ([]provider.Saved, error) {
 	return nil, nil
 }
 
+func (s stubModelStore) Create(context.Context, string, provider.PutInput) (provider.Saved, error) {
+	return provider.Saved{}, nil
+}
+
+func (s stubModelStore) Update(context.Context, string, provider.PutInput) (provider.Saved, error) {
+	return provider.Saved{}, nil
+}
+
 func (s stubModelStore) Put(context.Context, string, provider.PutInput) (provider.Saved, error) {
 	return provider.Saved{}, nil
 }
 
-func (s stubModelStore) ResolveKey(_ context.Context, kind, base, model string, key *string, dim *int) (provider.Remote, error) {
+func (s stubModelStore) Activate(context.Context, string, bool) (provider.Saved, error) {
+	return provider.Saved{}, nil
+}
+
+func (s stubModelStore) Delete(context.Context, string) error {
+	return nil
+}
+
+func (s stubModelStore) ResolveKey(_ context.Context, kind, protocol, configID, base, model string, key *string, dim *int) (provider.Remote, error) {
+	if err := provider.ValidateKindProtocol(kind, protocol); err != nil {
+		return provider.Remote{}, err
+	}
 	remote := provider.Remote{
-		Kind:    kind,
-		BaseURL: strings.TrimRight(strings.TrimSpace(base), "/"),
-		Model:   strings.TrimSpace(model),
+		ID:       configID,
+		Kind:     kind,
+		Protocol: provider.NormalizeProtocol(protocol),
+		BaseURL:  strings.TrimRight(strings.TrimSpace(base), "/"),
+		Model:    strings.TrimSpace(model),
 	}
 	if dim != nil {
 		remote.Dimension = *dim

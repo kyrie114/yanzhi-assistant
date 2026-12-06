@@ -4,6 +4,8 @@ export type UserRole = '注册用户' | '系统管理员';
 export type GraphStatus = '待抽取' | '抽取中' | '已完成' | '失败';
 export type AnswerKind = 'kb' | 'faq' | 'web' | 'smalltalk' | 'refused';
 export type ModelKind = 'chat' | 'embedding' | 'rerank' | 'vision';
+
+export type ModelProtocol = 'openai' | 'anthropic' | 'gemini' | 'ollama';
 export type CitationStyle = 'bibtex' | 'gbt7714';
 export type GBTVersion = '2025' | '2015';
 type ProbeStatus = 'ok' | 'unauthorized' | 'unreachable';
@@ -299,11 +301,17 @@ export interface RetrievalItem {
 }
 
 export interface ModelConfig {
+  id: string;
   kind: ModelKind;
+  name: string;
+  protocol: ModelProtocol;
   baseUrl: string;
   modelName: string;
   apiKey: string;
+  hasApiKey: boolean;
   dimension: number | null;
+  isActive: boolean;
+  updatedAt?: string;
 }
 
 export interface ProbeResult {
@@ -594,6 +602,13 @@ function parseModelKind(val: unknown): ModelKind {
     return val;
   }
   throw new Error('未知模型类型');
+}
+
+function parseModelProtocol(val: unknown): ModelProtocol {
+  if (val === 'openai' || val === 'anthropic' || val === 'gemini' || val === 'ollama') {
+    return val;
+  }
+  return 'openai';
 }
 
 function parseProbeStatus(val: unknown): ProbeStatus {
@@ -965,12 +980,20 @@ export function parseRetrievalItem(raw: unknown): RetrievalItem {
 
 export function parseModelConfig(raw: unknown): ModelConfig {
   const obj = expectRecord(raw, 'ModelConfig');
+  const apiKey = optString(obj, 'api_key', '');
+  const modelName = optString(obj, 'model_name', '');
   return {
+    id: optString(obj, 'id', ''),
     kind: parseModelKind(obj.kind),
+    name: optString(obj, 'name', '') || modelName,
+    protocol: parseModelProtocol(obj.protocol),
     baseUrl: optString(obj, 'base_url', ''),
-    modelName: optString(obj, 'model_name', ''),
-    apiKey: optString(obj, 'api_key', ''),
+    modelName,
+    apiKey,
+    hasApiKey: optBoolean(obj, 'has_api_key', Boolean(apiKey)),
     dimension: optNullableNumber(obj, 'dimension'),
+    isActive: optBoolean(obj, 'is_active', true),
+    updatedAt: optNullableString(obj, 'updated_at') ?? undefined,
   };
 }
 

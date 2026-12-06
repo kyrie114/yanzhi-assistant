@@ -61,6 +61,10 @@ func NewLibraryHandler(accounts *identity.Service, library knowledge.Service, mo
 	mux.HandleFunc("GET /api/v1/me", h.me)
 	domain.registerDomainRoutes(mux)
 	mux.HandleFunc("GET /api/v1/admin/model-configs", h.listModels)
+	mux.HandleFunc("POST /api/v1/admin/model-configs/{kind}", h.createModel)
+	mux.HandleFunc("PUT /api/v1/admin/model-configs/items/{id}", h.updateModel)
+	mux.HandleFunc("POST /api/v1/admin/model-configs/items/{id}/activate", h.activateModel)
+	mux.HandleFunc("DELETE /api/v1/admin/model-configs/items/{id}", h.deleteModel)
 	mux.HandleFunc("PUT /api/v1/admin/model-configs/{kind}", h.putModel)
 	mux.HandleFunc("POST /api/v1/admin/model-configs/{kind}/connection-tests", h.probeModel)
 	wrapped := applog.AccessMiddleware(domain.logger, domain.reqLogSink, requestID, requestUserID)(mux)
@@ -69,8 +73,12 @@ func NewLibraryHandler(accounts *identity.Service, library knowledge.Service, mo
 
 type modelStore interface {
 	List(ctx context.Context) ([]provider.Saved, error)
+	Create(ctx context.Context, kind string, in provider.PutInput) (provider.Saved, error)
+	Update(ctx context.Context, id string, in provider.PutInput) (provider.Saved, error)
 	Put(ctx context.Context, kind string, in provider.PutInput) (provider.Saved, error)
-	ResolveKey(ctx context.Context, kind, base, model string, key *string, dim *int) (provider.Remote, error)
+	Activate(ctx context.Context, id string, confirmReindex bool) (provider.Saved, error)
+	Delete(ctx context.Context, id string) error
+	ResolveKey(ctx context.Context, kind, protocol, configID, base, model string, key *string, dim *int) (provider.Remote, error)
 	Probe(ctx context.Context, remote provider.Remote) provider.Probe
 }
 
@@ -208,26 +216,111 @@ func (h *libraryHandler) listModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-func (h *libraryHandler) putModel(w http.ResponseWriter, r *http.Request) {
+type modelWriteReq struct {
+	Name           string  `json:"name"`
+	Protocol       string  `json:"protocol"`
+	BaseURL        string  `json:"base_url"`
+	ModelName      string  `json:"model_name"`
+	APIKey         *string `json:"api_key"`
+	Dimension      *int    `json:"dimension"`
+	IsActive       *bool   `json:"is_active"`
+	ConfirmReindex bool    `json:"confirm_reindex"`
+}
+
+func (r modelWriteReq) toPutInput() provider.PutInput {
+	return provider.PutInput{
+		Name:           r.Name,
+		Protocol:       r.Protocol,
+		BaseURL:        r.BaseURL,
+		ModelName:      r.ModelName,
+		APIKey:         r.APIKey,
+		Dimension:      r.Dimension,
+		IsActive:       r.IsActive,
+		ConfirmReindex: r.ConfirmReindex,
+	}
+}
+
+func (h *libraryHandler) createModel(w http.ResponseWriter, r *http.Request) {
+	if err := h.admin(r); err != nil {
+		h.domain.writeErr(w, r, err)
+		return
+	}
+	var req modelWriteReq
+	if err := decodeJSON(r, &req); err != nil {
+		h.domain.writeErr(w, r, err)
+		return
+	}
+	saved, err := h.models.Create(r.Context(), r.PathValue("kind"), req.toPutInput())
+	if err != nil {
+		h.domain.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, saved)
+}
+
+func (h *libraryHandler) updateModel(w http.ResponseWriter, r *http.Request) {
+	if err := h.admin(r); err != nil {
+		h.domain.writeErr(w, r, err)
+		return
+	}
+	var req modelWriteReq
+	if err := decodeJSON(r, &req); err != nil {
+		h.domain.writeErr(w, r, err)
+		return
+	}
+	saved, err := h.models.Update(r.Context(), r.PathValue("id"), req.toPutInput())
+	if err != nil {
+		h.domain.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (h *libraryHandler) activateModel(w http.ResponseWriter, r *http.Request) {
 	if err := h.admin(r); err != nil {
 		h.domain.writeErr(w, r, err)
 		return
 	}
 	var req struct {
-		BaseURL        string  `json:"base_url"`
-		ModelName      string  `json:"model_name"`
-		APIKey         *string `json:"api_key"`
-		Dimension      *int    `json:"dimension"`
-		ConfirmReindex bool    `json:"confirm_reindex"`
+		ConfirmReindex bool `json:"confirm_reindex"`
 	}
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			h.domain.writeErr(w, r, err)
+			return
+		}
+	}
+	saved, err := h.models.Activate(r.Context(), r.PathValue("id"), req.ConfirmReindex)
+	if err != nil {
+		h.domain.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (h *libraryHandler) deleteModel(w http.ResponseWriter, r *http.Request) {
+	if err := h.admin(r); err != nil {
+		h.domain.writeErr(w, r, err)
+		return
+	}
+	if err := h.models.Delete(r.Context(), r.PathValue("id")); err != nil {
+		h.domain.writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+func (h *libraryHandler) putModel(w http.ResponseWriter, r *http.Request) {
+	if err := h.admin(r); err != nil {
+		h.domain.writeErr(w, r, err)
+		return
+	}
+	var req modelWriteReq
 	if err := decodeJSON(r, &req); err != nil {
 		h.domain.writeErr(w, r, err)
 		return
 	}
-	saved, err := h.models.Put(r.Context(), r.PathValue("kind"), provider.PutInput{
-		BaseURL: req.BaseURL, ModelName: req.ModelName, APIKey: req.APIKey,
-		Dimension: req.Dimension, ConfirmReindex: req.ConfirmReindex,
-	})
+	saved, err := h.models.Put(r.Context(), r.PathValue("kind"), req.toPutInput())
 	if err != nil {
 		h.domain.writeErr(w, r, err)
 		return
@@ -241,6 +334,8 @@ func (h *libraryHandler) probeModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		ConfigID  string `json:"config_id"`
+		Protocol  string `json:"protocol"`
 		BaseURL   string `json:"base_url"`
 		ModelName string `json:"model_name"`
 		APIKey    string `json:"api_key"`
@@ -250,7 +345,7 @@ func (h *libraryHandler) probeModel(w http.ResponseWriter, r *http.Request) {
 		h.domain.writeErr(w, r, err)
 		return
 	}
-	remote, err := h.models.ResolveKey(r.Context(), r.PathValue("kind"), req.BaseURL, req.ModelName, &req.APIKey, &req.Dimension)
+	remote, err := h.models.ResolveKey(r.Context(), r.PathValue("kind"), req.Protocol, req.ConfigID, req.BaseURL, req.ModelName, &req.APIKey, &req.Dimension)
 	if err != nil {
 		h.domain.writeErr(w, r, err)
 		return

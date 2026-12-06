@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+
+	"yanzhi/server/internal/apperr"
 )
 
 // RerankResult 表示重排接口返回的单个文档索引及其相关度分数。
@@ -14,6 +16,14 @@ type RerankResult struct {
 
 // Rerank 调用已配置的 `/rerank` 接口对候选文档按相关度降序重排，保留同分时的原始稳定顺序。
 func (c Client) Rerank(ctx context.Context, remote Remote, query string, docs []string) ([]RerankResult, Usage, error) {
+	adapter, ok := c.adapterFor(remote)
+	if !ok {
+		return nil, Usage{}, apperr.ErrModelDown
+	}
+	return adapter.Rerank(ctx, c, remote, query, docs)
+}
+
+func (openaiAdapter) Rerank(ctx context.Context, c Client, remote Remote, query string, docs []string) ([]RerankResult, Usage, error) {
 	if len(docs) == 0 {
 		return nil, Usage{}, nil
 	}

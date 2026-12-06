@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,17 +23,51 @@ type Store struct {
 }
 
 type Saved struct {
+	ID        string `json:"id"`
 	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Protocol  string `json:"protocol"`
 	BaseURL   string `json:"base_url"`
 	ModelName string `json:"model_name"`
 	APIKey    string `json:"api_key"`
+	HasAPIKey bool   `json:"has_api_key"`
 	Dimension *int   `json:"dimension"`
+	IsActive  bool   `json:"is_active"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+}
+
+func maskStoredKey(last4 string) (string, bool) {
+	trimmed := strings.TrimSpace(last4)
+	if trimmed == "" {
+		return "", false
+	}
+	return cryptobox.Mask(trimmed), true
+}
+
+func sealAPIKey(encKey []byte, rawKey string) (nonce, ct []byte, last4 string, err error) {
+	trimmed := strings.TrimSpace(rawKey)
+	nonce, ct, err = cryptobox.Seal(encKey, []byte(trimmed))
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if trimmed == "" {
+		return nonce, ct, "    ", nil
+	}
+	last4 = cryptobox.Last4(trimmed)
+	for utf8.RuneCountInString(last4) < 4 {
+		last4 += " "
+	}
+	return nonce, ct, last4, nil
 }
 
 func (s Store) List(ctx context.Context) ([]Saved, error) {
+	if s.Pool == nil {
+		return []Saved{}, nil
+	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT kind, base_url, model_name, api_key_last4, dimension
-		FROM model_configs ORDER BY kind`)
+		SELECT id::text, kind, name, protocol, base_url, model_name, api_key_last4, dimension, is_active, updated_at
+		FROM model_configs
+		ORDER BY kind, is_active DESC, updated_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -41,11 +77,17 @@ func (s Store) List(ctx context.Context) ([]Saved, error) {
 		var item Saved
 		var last4 string
 		var dim *int
-		if err := rows.Scan(&item.Kind, &item.BaseURL, &item.ModelName, &last4, &dim); err != nil {
+		var updatedAt time.Time
+		if err := rows.Scan(
+			&item.ID, &item.Kind, &item.Name, &item.Protocol,
+			&item.BaseURL, &item.ModelName, &last4, &dim, &item.IsActive, &updatedAt,
+		); err != nil {
 			return nil, err
 		}
-		item.APIKey = cryptobox.Mask(strings.TrimSpace(last4))
+		item.Protocol = NormalizeProtocol(item.Protocol)
+		item.APIKey, item.HasAPIKey = maskStoredKey(last4)
 		item.Dimension = dim
+		item.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 		out = append(out, item)
 	}
 	if out == nil {
@@ -55,12 +97,34 @@ func (s Store) List(ctx context.Context) ([]Saved, error) {
 }
 
 func (s Store) Load(ctx context.Context, kind string) (Remote, error) {
+	return s.loadOne(ctx, `WHERE kind = $1 AND is_active = true`, kind)
+}
+
+func (s Store) LoadByID(ctx context.Context, id string) (Remote, error) {
+	uid, ok := db.UUID(id)
+	if !ok {
+		return Remote{}, apperr.ErrNotFound
+	}
+	remote, err := s.loadOne(ctx, `WHERE id = $1`, uid)
+	if errors.Is(err, apperr.ErrModelMissing) {
+		return Remote{}, apperr.ErrNotFound
+	}
+	return remote, err
+}
+
+func (s Store) loadOne(ctx context.Context, whereClause string, arg any) (Remote, error) {
+	if s.Pool == nil {
+		return Remote{}, apperr.ErrModelMissing
+	}
 	var nonce, ct []byte
 	var remote Remote
 	var dim *int
 	err := s.Pool.QueryRow(ctx, `
-		SELECT base_url, model_name, api_key_nonce, api_key_ciphertext, dimension
-		FROM model_configs WHERE kind = $1`, kind).Scan(&remote.BaseURL, &remote.Model, &nonce, &ct, &dim)
+		SELECT id::text, kind, name, protocol, base_url, model_name, api_key_nonce, api_key_ciphertext, dimension
+		FROM model_configs `+whereClause, arg).Scan(
+		&remote.ID, &remote.Kind, &remote.Name, &remote.Protocol,
+		&remote.BaseURL, &remote.Model, &nonce, &ct, &dim,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Remote{}, apperr.ErrModelMissing
 	}
@@ -71,7 +135,7 @@ func (s Store) Load(ctx context.Context, kind string) (Remote, error) {
 	if err != nil {
 		return Remote{}, apperr.ErrModelMissing
 	}
-	remote.Kind = kind
+	remote.Protocol = NormalizeProtocol(remote.Protocol)
 	remote.APIKey = string(plain)
 	if dim != nil {
 		remote.Dimension = *dim
@@ -89,84 +153,123 @@ func (s Store) ActiveGeneration(ctx context.Context) (int64, error) {
 }
 
 type PutInput struct {
+	Name           string
+	Protocol       string
 	BaseURL        string
 	ModelName      string
 	APIKey         *string
 	Dimension      *int
+	IsActive       *bool
 	ConfirmReindex bool
 }
 
-func (s Store) Put(ctx context.Context, kind string, in PutInput) (Saved, error) {
-	if !validKind(kind) {
-		return Saved{}, apperr.WithDetails("VALIDATION_ERROR", "模型类型不正确", map[string]any{"field": "kind"})
+func validateProfileInput(kind string, in *PutInput) error {
+	if err := ValidateKindProtocol(kind, in.Protocol); err != nil {
+		return err
 	}
+	in.Protocol = NormalizeProtocol(in.Protocol)
 	in.BaseURL = strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
 	in.ModelName = strings.TrimSpace(in.ModelName)
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		in.Name = in.ModelName
+	}
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 80 {
+		return apperr.WithDetails("VALIDATION_ERROR", "配置名称需要在 1 到 80 个字符之间", map[string]any{"field": "name"})
+	}
 	if in.BaseURL == "" || in.ModelName == "" {
-		return Saved{}, apperr.WithDetails("VALIDATION_ERROR", "地址和模型名不能为空", map[string]any{"field": "base_url"})
+		return apperr.WithDetails("VALIDATION_ERROR", "地址和模型名不能为空", map[string]any{"field": "base_url"})
 	}
 	if kind == "embedding" {
 		if in.Dimension == nil || *in.Dimension < 1 || *in.Dimension > 4096 {
-			return Saved{}, apperr.WithDetails("VALIDATION_ERROR", "向量维度需要在 1 到 4096 之间", map[string]any{"field": "dimension"})
+			return apperr.WithDetails("VALIDATION_ERROR", "向量维度需要在 1 到 4096 之间", map[string]any{"field": "dimension"})
 		}
+	} else {
+		in.Dimension = nil
 	}
-	current, err := s.Load(ctx, kind)
-	missing := errors.Is(err, apperr.ErrModelMissing)
-	if err != nil && !missing {
+	return nil
+}
+
+func (s Store) checkEmbeddingReindex(ctx context.Context, newModel string, newDim int, confirm bool) (needsReindex bool, err error) {
+	var genModel string
+	var genDim int
+	err = s.Pool.QueryRow(ctx, `SELECT model_name, dimension FROM embedding_generations WHERE active LIMIT 1`).Scan(&genModel, &genDim)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if genModel == newModel && genDim == newDim {
+		return false, nil
+	}
+	n, err := s.vectorCount(ctx)
+	if err != nil {
+		return false, err
+	}
+	if n > 0 && !confirm {
+		return false, apperr.ErrReindexConfirm
+	}
+	return true, nil
+}
+
+func (s Store) Create(ctx context.Context, kind string, in PutInput) (Saved, error) {
+	if err := validateProfileInput(kind, &in); err != nil {
 		return Saved{}, err
 	}
 	apiKey := ""
 	if in.APIKey != nil {
-		apiKey = *in.APIKey
+		apiKey = strings.TrimSpace(*in.APIKey)
 	}
-	if apiKey == "" {
-		if missing {
-			return Saved{}, apperr.WithDetails("VALIDATION_ERROR", "请填写 API 密钥", map[string]any{"field": "api_key"})
+	if apiKey == "" && RequiresAPIKey(in.Protocol) {
+		return Saved{}, apperr.WithDetails("VALIDATION_ERROR", "请填写 API 密钥", map[string]any{"field": "api_key"})
+	}
+	_, err := s.Load(ctx, kind)
+	noActive := errors.Is(err, apperr.ErrModelMissing)
+	if err != nil && !noActive {
+		return Saved{}, err
+	}
+	wantActive := noActive
+	if !noActive && in.IsActive != nil {
+		wantActive = *in.IsActive
+	}
+
+	var needsReindex bool
+	if kind == "embedding" && wantActive {
+		needsReindex, err = s.checkEmbeddingReindex(ctx, in.ModelName, *in.Dimension, in.ConfirmReindex)
+		if err != nil {
+			return Saved{}, err
 		}
-		apiKey = current.APIKey
 	}
-	if kind == "embedding" && !missing {
-		changed := current.Model != in.ModelName || current.Dimension != *in.Dimension
-		if changed {
-			n, err := s.vectorCount(ctx)
-			if err != nil {
-				return Saved{}, err
-			}
-			if n > 0 && !in.ConfirmReindex {
-				return Saved{}, apperr.ErrReindexConfirm
-			}
-		}
-	}
-	nonce, ct, err := cryptobox.Seal(s.Key, []byte(apiKey))
+
+	nonce, ct, last4, err := sealAPIKey(s.Key, apiKey)
 	if err != nil {
 		return Saved{}, err
 	}
-	last4 := cryptobox.Last4(apiKey)
-	if len([]rune(last4)) < 4 {
-		last4 = last4 + "    "
-		last4 = last4[:4]
-	}
+	id := db.NewID()
+	uid := db.MustUUID(id)
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return Saved{}, err
 	}
 	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `
-		INSERT INTO model_configs (kind, base_url, model_name, api_key_nonce, api_key_ciphertext, api_key_last4, dimension, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-		ON CONFLICT (kind) DO UPDATE SET
-			base_url = EXCLUDED.base_url,
-			model_name = EXCLUDED.model_name,
-			api_key_nonce = EXCLUDED.api_key_nonce,
-			api_key_ciphertext = EXCLUDED.api_key_ciphertext,
-			api_key_last4 = EXCLUDED.api_key_last4,
-			dimension = EXCLUDED.dimension,
-			updated_at = now()`,
-		kind, in.BaseURL, in.ModelName, nonce, ct, last4, in.Dimension)
+	if wantActive {
+		if _, err := tx.Exec(ctx, `UPDATE model_configs SET is_active = false WHERE kind = $1 AND is_active = true`, kind); err != nil {
+			return Saved{}, err
+		}
+	}
+	var updatedAt time.Time
+	err = tx.QueryRow(ctx, `
+		INSERT INTO model_configs
+			(id, kind, name, protocol, base_url, model_name, api_key_nonce, api_key_ciphertext, api_key_last4, dimension, is_active, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now())
+		RETURNING updated_at`,
+		uid, kind, in.Name, in.Protocol, in.BaseURL, in.ModelName, nonce, ct, last4, in.Dimension, wantActive,
+	).Scan(&updatedAt)
 	if err != nil {
 		return Saved{}, err
 	}
-	if kind == "embedding" && (missing || current.Model != in.ModelName || current.Dimension != *in.Dimension) {
+	if kind == "embedding" && wantActive && needsReindex {
 		if err := s.reindex(ctx, tx, in.ModelName, *in.Dimension); err != nil {
 			return Saved{}, err
 		}
@@ -174,8 +277,225 @@ func (s Store) Put(ctx context.Context, kind string, in PutInput) (Saved, error)
 	if err := tx.Commit(ctx); err != nil {
 		return Saved{}, err
 	}
-	dim := in.Dimension
-	return Saved{Kind: kind, BaseURL: in.BaseURL, ModelName: in.ModelName, APIKey: cryptobox.Mask(strings.TrimSpace(last4)), Dimension: dim}, nil
+	masked, hasKey := maskStoredKey(last4)
+	return Saved{
+		ID:        id,
+		Kind:      kind,
+		Name:      in.Name,
+		Protocol:  in.Protocol,
+		BaseURL:   in.BaseURL,
+		ModelName: in.ModelName,
+		APIKey:    masked,
+		HasAPIKey: hasKey,
+		Dimension: in.Dimension,
+		IsActive:  wantActive,
+		UpdatedAt: updatedAt.UTC().Format(time.RFC3339),
+	}, nil
+}
+
+func (s Store) Update(ctx context.Context, id string, in PutInput) (Saved, error) {
+	uid, ok := db.UUID(id)
+	if !ok {
+		return Saved{}, apperr.ErrNotFound
+	}
+	var existing Remote
+	var isActive bool
+	var nonce, ct []byte
+	var dim *int
+	err := s.Pool.QueryRow(ctx, `
+		SELECT id::text, kind, name, protocol, base_url, model_name, api_key_nonce, api_key_ciphertext, dimension, is_active
+		FROM model_configs WHERE id = $1`, uid).Scan(
+		&existing.ID, &existing.Kind, &existing.Name, &existing.Protocol,
+		&existing.BaseURL, &existing.Model, &nonce, &ct, &dim, &isActive,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Saved{}, apperr.ErrNotFound
+	}
+	if err != nil {
+		return Saved{}, err
+	}
+	plain, err := cryptobox.Open(s.Key, nonce, ct)
+	if err != nil {
+		return Saved{}, apperr.ErrModelMissing
+	}
+	existing.APIKey = string(plain)
+
+	if strings.TrimSpace(in.Protocol) == "" {
+		in.Protocol = existing.Protocol
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		in.Name = existing.Name
+	}
+	if err := validateProfileInput(existing.Kind, &in); err != nil {
+		return Saved{}, err
+	}
+	apiKey := ""
+	if in.APIKey != nil {
+		apiKey = strings.TrimSpace(*in.APIKey)
+	}
+	if apiKey == "" {
+		apiKey = existing.APIKey
+	}
+	if apiKey == "" && RequiresAPIKey(in.Protocol) {
+		return Saved{}, apperr.WithDetails("VALIDATION_ERROR", "请填写 API 密钥", map[string]any{"field": "api_key"})
+	}
+
+	var needsReindex bool
+	if existing.Kind == "embedding" && isActive {
+		needsReindex, err = s.checkEmbeddingReindex(ctx, in.ModelName, *in.Dimension, in.ConfirmReindex)
+		if err != nil {
+			return Saved{}, err
+		}
+	}
+
+	newNonce, newCT, last4, err := sealAPIKey(s.Key, apiKey)
+	if err != nil {
+		return Saved{}, err
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return Saved{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var updatedAt time.Time
+	err = tx.QueryRow(ctx, `
+		UPDATE model_configs
+		SET name = $2,
+		    protocol = $3,
+		    base_url = $4,
+		    model_name = $5,
+		    api_key_nonce = $6,
+		    api_key_ciphertext = $7,
+		    api_key_last4 = $8,
+		    dimension = $9,
+		    updated_at = now()
+		WHERE id = $1
+		RETURNING updated_at`,
+		uid, in.Name, in.Protocol, in.BaseURL, in.ModelName, newNonce, newCT, last4, in.Dimension,
+	).Scan(&updatedAt)
+	if err != nil {
+		return Saved{}, err
+	}
+	if existing.Kind == "embedding" && isActive && needsReindex {
+		if err := s.reindex(ctx, tx, in.ModelName, *in.Dimension); err != nil {
+			return Saved{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Saved{}, err
+	}
+	masked, hasKey := maskStoredKey(last4)
+	return Saved{
+		ID:        existing.ID,
+		Kind:      existing.Kind,
+		Name:      in.Name,
+		Protocol:  in.Protocol,
+		BaseURL:   in.BaseURL,
+		ModelName: in.ModelName,
+		APIKey:    masked,
+		HasAPIKey: hasKey,
+		Dimension: in.Dimension,
+		IsActive:  isActive,
+		UpdatedAt: updatedAt.UTC().Format(time.RFC3339),
+	}, nil
+}
+
+func (s Store) Activate(ctx context.Context, id string, confirmReindex bool) (Saved, error) {
+	uid, ok := db.UUID(id)
+	if !ok {
+		return Saved{}, apperr.ErrNotFound
+	}
+	var item Saved
+	var last4 string
+	var dim *int
+	var updatedAt time.Time
+	err := s.Pool.QueryRow(ctx, `
+		SELECT id::text, kind, name, protocol, base_url, model_name, api_key_last4, dimension, is_active, updated_at
+		FROM model_configs WHERE id = $1`, uid).Scan(
+		&item.ID, &item.Kind, &item.Name, &item.Protocol,
+		&item.BaseURL, &item.ModelName, &last4, &dim, &item.IsActive, &updatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Saved{}, apperr.ErrNotFound
+	}
+	if err != nil {
+		return Saved{}, err
+	}
+	item.Protocol = NormalizeProtocol(item.Protocol)
+	item.APIKey, item.HasAPIKey = maskStoredKey(last4)
+	item.Dimension = dim
+	item.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
+	if item.IsActive {
+		return item, nil
+	}
+
+	var needsReindex bool
+	if item.Kind == "embedding" {
+		targetDim := 0
+		if dim != nil {
+			targetDim = *dim
+		}
+		needsReindex, err = s.checkEmbeddingReindex(ctx, item.ModelName, targetDim, confirmReindex)
+		if err != nil {
+			return Saved{}, err
+		}
+	}
+
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return Saved{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE model_configs SET is_active = false WHERE kind = $1 AND is_active = true`, item.Kind); err != nil {
+		return Saved{}, err
+	}
+	if err := tx.QueryRow(ctx, `UPDATE model_configs SET is_active = true, updated_at = now() WHERE id = $1 RETURNING updated_at`, uid).Scan(&updatedAt); err != nil {
+		return Saved{}, err
+	}
+	if item.Kind == "embedding" && needsReindex && dim != nil {
+		if err := s.reindex(ctx, tx, item.ModelName, *dim); err != nil {
+			return Saved{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Saved{}, err
+	}
+	item.IsActive = true
+	item.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
+	return item, nil
+}
+
+func (s Store) Delete(ctx context.Context, id string) error {
+	uid, ok := db.UUID(id)
+	if !ok {
+		return apperr.ErrNotFound
+	}
+	tag, err := s.Pool.Exec(ctx, `DELETE FROM model_configs WHERE id = $1`, uid)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return apperr.ErrNotFound
+	}
+	return nil
+}
+
+// Put 兼容既有按 kind 覆盖当前生效配置的入口，无生效配置时新建并启用。
+func (s Store) Put(ctx context.Context, kind string, in PutInput) (Saved, error) {
+	if err := ValidateKindProtocol(kind, in.Protocol); err != nil {
+		return Saved{}, err
+	}
+	current, err := s.Load(ctx, kind)
+	if err == nil {
+		return s.Update(ctx, current.ID, in)
+	}
+	if !errors.Is(err, apperr.ErrModelMissing) {
+		return Saved{}, err
+	}
+	active := true
+	in.IsActive = &active
+	return s.Create(ctx, kind, in)
 }
 
 func (s Store) vectorCount(ctx context.Context) (int64, error) {
@@ -273,8 +593,18 @@ func (s Store) Probe(ctx context.Context, remote Remote) Probe {
 	return s.HTTP.Probe(ctx, remote)
 }
 
-func (s Store) ResolveKey(ctx context.Context, kind, base, model string, key *string, dim *int) (Remote, error) {
-	remote := Remote{Kind: kind, BaseURL: strings.TrimRight(strings.TrimSpace(base), "/"), Model: strings.TrimSpace(model)}
+func (s Store) ResolveKey(ctx context.Context, kind, protocol, configID, base, model string, key *string, dim *int) (Remote, error) {
+	if err := ValidateKindProtocol(kind, protocol); err != nil {
+		return Remote{}, err
+	}
+	normProto := NormalizeProtocol(protocol)
+	remote := Remote{
+		ID:       strings.TrimSpace(configID),
+		Kind:     kind,
+		Protocol: normProto,
+		BaseURL:  strings.TrimRight(strings.TrimSpace(base), "/"),
+		Model:    strings.TrimSpace(model),
+	}
 	if dim != nil {
 		remote.Dimension = *dim
 	}
@@ -284,11 +614,23 @@ func (s Store) ResolveKey(ctx context.Context, kind, base, model string, key *st
 			return remote, nil
 		}
 	}
+	if !RequiresAPIKey(normProto) && remote.ID == "" {
+		return remote, nil
+	}
 	if s.Pool == nil {
 		return remote, nil
 	}
-	saved, err := s.Load(ctx, kind)
+	var saved Remote
+	var err error
+	if remote.ID != "" {
+		saved, err = s.LoadByID(ctx, remote.ID)
+	} else {
+		saved, err = s.Load(ctx, kind)
+	}
 	if err != nil {
+		return remote, nil
+	}
+	if remote.ID == "" && saved.Protocol != normProto {
 		return remote, nil
 	}
 	if remote.BaseURL == "" {
@@ -296,6 +638,9 @@ func (s Store) ResolveKey(ctx context.Context, kind, base, model string, key *st
 	}
 	if remote.Model == "" {
 		remote.Model = saved.Model
+	}
+	if strings.TrimSpace(protocol) == "" {
+		remote.Protocol = saved.Protocol
 	}
 	remote.APIKey = saved.APIKey
 	return remote, nil
@@ -309,4 +654,3 @@ func validKind(kind string) bool {
 		return false
 	}
 }
-

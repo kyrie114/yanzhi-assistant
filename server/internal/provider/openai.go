@@ -7,8 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -17,7 +15,10 @@ import (
 )
 
 type Remote struct {
+	ID        string
 	Kind      string
+	Name      string
+	Protocol  string
 	BaseURL   string
 	Model     string
 	APIKey    string
@@ -40,7 +41,56 @@ type Usage struct {
 	Completion int
 }
 
+type openaiAdapter struct{}
+
 func (c Client) Embed(ctx context.Context, remote Remote, texts []string) ([][]float32, Usage, error) {
+	adapter, ok := c.adapterFor(remote)
+	if !ok {
+		return nil, Usage{}, apperr.ErrModelDown
+	}
+	return adapter.Embed(ctx, c, remote, texts)
+}
+
+func (c Client) Complete(ctx context.Context, remote Remote, system, user string) (string, Usage, error) {
+	adapter, ok := c.adapterFor(remote)
+	if !ok {
+		return "", Usage{}, apperr.ErrModelDown
+	}
+	return adapter.Complete(ctx, c, remote, system, user)
+}
+
+// DescribeImage 调用已配置的多模态视觉接口识别图片内容或 OCR 文字。
+func (c Client) DescribeImage(ctx context.Context, remote Remote, system, prompt, mimeType string, imageBytes []byte) (string, Usage, error) {
+	adapter, ok := c.adapterFor(remote)
+	if !ok {
+		return "", Usage{}, apperr.ErrModelDown
+	}
+	return adapter.DescribeImage(ctx, c, remote, system, prompt, mimeType, imageBytes)
+}
+
+func (c Client) Stream(ctx context.Context, remote Remote, system, user string, onDelta func(string) error) (Usage, error) {
+	adapter, ok := c.adapterFor(remote)
+	if !ok {
+		return Usage{}, apperr.ErrModelDown
+	}
+	return adapter.Stream(ctx, c, remote, system, user, onDelta)
+}
+
+type Probe struct {
+	Result    string
+	Message   string
+	ElapsedMS int
+}
+
+func (c Client) Probe(ctx context.Context, remote Remote) Probe {
+	adapter, ok := c.adapterFor(remote)
+	if !ok {
+		return Probe{Result: "unreachable", Message: "不支持的模型协议类型"}
+	}
+	return adapter.Probe(ctx, c, remote)
+}
+
+func (openaiAdapter) Embed(ctx context.Context, c Client, remote Remote, texts []string) ([][]float32, Usage, error) {
 	body, _ := json.Marshal(map[string]any{"model": remote.Model, "input": texts})
 	var parsed struct {
 		Data []struct {
@@ -69,7 +119,7 @@ func (c Client) Embed(ctx context.Context, remote Remote, texts []string) ([][]f
 	return out, Usage{Prompt: parsed.Usage.PromptTokens}, nil
 }
 
-func (c Client) Complete(ctx context.Context, remote Remote, system, user string) (string, Usage, error) {
+func (openaiAdapter) Complete(ctx context.Context, c Client, remote Remote, system, user string) (string, Usage, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model": remote.Model,
 		"messages": []map[string]string{
@@ -97,8 +147,7 @@ func (c Client) Complete(ctx context.Context, remote Remote, system, user string
 	return parsed.Choices[0].Message.Content, Usage{Prompt: parsed.Usage.PromptTokens, Completion: parsed.Usage.CompletionTokens}, nil
 }
 
-// DescribeImage 调用 OpenAI 兼容多模态视觉接口识别图片内容或 OCR 文字。
-func (c Client) DescribeImage(ctx context.Context, remote Remote, system, prompt, mimeType string, imageBytes []byte) (string, Usage, error) {
+func (openaiAdapter) DescribeImage(ctx context.Context, c Client, remote Remote, system, prompt, mimeType string, imageBytes []byte) (string, Usage, error) {
 	if len(imageBytes) == 0 {
 		return "", Usage{}, apperr.ErrModelDown
 	}
@@ -141,7 +190,7 @@ func (c Client) DescribeImage(ctx context.Context, remote Remote, system, prompt
 	return parsed.Choices[0].Message.Content, Usage{Prompt: parsed.Usage.PromptTokens, Completion: parsed.Usage.CompletionTokens}, nil
 }
 
-func (c Client) Stream(ctx context.Context, remote Remote, system, user string, onDelta func(string) error) (Usage, error) {
+func (openaiAdapter) Stream(ctx context.Context, c Client, remote Remote, system, user string, onDelta func(string) error) (Usage, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model":  remote.Model,
 		"stream": true,
@@ -155,7 +204,9 @@ func (c Client) Stream(ctx context.Context, remote Remote, system, user string, 
 		return Usage{}, apperr.ErrModelDown
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+remote.APIKey)
+	if remote.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+remote.APIKey)
+	}
 	resp, err := c.http().Do(req)
 	if err != nil {
 		return Usage{}, apperr.ErrModelDown
@@ -204,14 +255,7 @@ func (c Client) Stream(ctx context.Context, remote Remote, system, user string, 
 	return Usage{}, nil
 }
 
-type Probe struct {
-	Result    string
-	Message   string
-	ElapsedMS int
-}
-
-func (c Client) Probe(ctx context.Context, remote Remote) Probe {
-	start := time.Now()
+func (openaiAdapter) Probe(ctx context.Context, c Client, remote Remote) Probe {
 	var path string
 	var body []byte
 	switch remote.Kind {
@@ -228,57 +272,19 @@ func (c Client) Probe(ctx context.Context, remote Remote) Probe {
 			"messages": []map[string]string{{"role": "user", "content": "ping"}},
 		})
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint(remote.BaseURL, path), bytes.NewReader(body))
-	if err != nil {
-		return Probe{Result: "unreachable", Message: "网络不可达", ElapsedMS: ms(start)}
-	}
-	req.Header.Set("Content-Type", "application/json")
+	var headers map[string]string
 	if remote.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+remote.APIKey)
+		headers = map[string]string{"Authorization": "Bearer " + remote.APIKey}
 	}
-	resp, err := c.http().Do(req)
-	elapsed := ms(start)
-	if err != nil {
-		return Probe{Result: "unreachable", Message: "网络不可达", ElapsedMS: elapsed}
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return Probe{Result: "unauthorized", Message: "鉴权失败", ElapsedMS: elapsed}
-	case resp.StatusCode >= 200 && resp.StatusCode < 300:
-		return Probe{Result: "ok", Message: "连接成功", ElapsedMS: elapsed}
-	default:
-		return Probe{Result: "unreachable", Message: "网络不可达", ElapsedMS: elapsed}
-	}
+	return c.probeRequest(ctx, endpoint(remote.BaseURL, path), headers, body, nil)
 }
 
 func (c Client) post(ctx context.Context, remote Remote, path string, body []byte, dest any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint(remote.BaseURL, path), bytes.NewReader(body))
-	if err != nil {
-		return apperr.ErrModelDown
+	var headers map[string]string
+	if remote.APIKey != "" {
+		headers = map[string]string{"Authorization": "Bearer " + remote.APIKey}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+remote.APIKey)
-	resp, err := c.http().Do(req)
-	if err != nil {
-		var netErr net.Error
-		if errors.As(err, &netErr) || errors.Is(err, context.DeadlineExceeded) {
-			return apperr.ErrModelDown
-		}
-		return apperr.ErrModelDown
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return apperr.ErrModelDown
-	}
-	if err := json.Unmarshal(raw, dest); err != nil {
-		return apperr.ErrModelDown
-	}
-	return nil
+	return c.doJSON(ctx, endpoint(remote.BaseURL, path), headers, body, dest)
 }
 
 func endpoint(base, path string) string {

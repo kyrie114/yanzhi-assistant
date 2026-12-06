@@ -76,6 +76,7 @@ import {
   type MessageResult,
   type ModelConfig,
   type ModelKind,
+  type ModelProtocol,
   type NoteDraft,
   type NoteSection,
   type NoteVersion,
@@ -663,40 +664,87 @@ export function stopQASession(sessionId: string): Promise<void> {
   });
 }
 
-export function listModelConfigs(): Promise<ModelConfig[]> {
-  return request('/api/v1/admin/model-configs', parseModelConfigList);
+export interface ModelConfigWriteInput {
+  name?: string;
+  protocol?: ModelProtocol;
+  baseUrl: string;
+  modelName: string;
+  apiKey?: string;
+  dimension?: number | null;
+  isActive?: boolean;
+  confirmReindex?: boolean;
 }
 
-export function saveModelConfig(
-  kind: ModelKind,
-  input: {
-    baseUrl: string;
-    modelName: string;
-    apiKey?: string;
-    dimension?: number | null;
-    confirmReindex?: boolean;
-  },
-): Promise<ModelConfig> {
+function serializeModelWriteBody(input: ModelConfigWriteInput): Record<string, unknown> {
   const body: Record<string, unknown> = {
     base_url: input.baseUrl,
     model_name: input.modelName,
     confirm_reindex: Boolean(input.confirmReindex),
   };
+  if (input.name !== undefined && input.name !== '') {
+    body.name = input.name;
+  }
+  if (input.protocol !== undefined) {
+    body.protocol = input.protocol;
+  }
   if (input.apiKey !== undefined && input.apiKey !== '') {
     body.api_key = input.apiKey;
   }
   if (input.dimension !== undefined && input.dimension !== null) {
     body.dimension = input.dimension;
   }
+  if (input.isActive !== undefined) {
+    body.is_active = input.isActive;
+  }
+  return body;
+}
+
+export function listModelConfigs(): Promise<ModelConfig[]> {
+  return request('/api/v1/admin/model-configs', parseModelConfigList);
+}
+
+export function createModelConfig(kind: ModelKind, input: ModelConfigWriteInput): Promise<ModelConfig> {
+  return request(`/api/v1/admin/model-configs/${kind}`, parseModelConfig, {
+    method: 'POST',
+    body: serializeModelWriteBody(input),
+  });
+}
+
+export function updateModelConfig(id: string, input: ModelConfigWriteInput): Promise<ModelConfig> {
+  return request(`/api/v1/admin/model-configs/items/${encodeURIComponent(id)}`, parseModelConfig, {
+    method: 'PUT',
+    body: serializeModelWriteBody(input),
+  });
+}
+
+export function activateModelConfig(id: string, confirmReindex = false): Promise<ModelConfig> {
+  return request(`/api/v1/admin/model-configs/items/${encodeURIComponent(id)}/activate`, parseModelConfig, {
+    method: 'POST',
+    body: { confirm_reindex: confirmReindex },
+  });
+}
+
+export function deleteModelConfig(id: string): Promise<void> {
+  return request(`/api/v1/admin/model-configs/items/${encodeURIComponent(id)}`, noop, {
+    method: 'DELETE',
+  });
+}
+
+export function saveModelConfig(
+  kind: ModelKind,
+  input: ModelConfigWriteInput,
+): Promise<ModelConfig> {
   return request(`/api/v1/admin/model-configs/${kind}`, parseModelConfig, {
     method: 'PUT',
-    body,
+    body: serializeModelWriteBody(input),
   });
 }
 
 export function testModelConnection(
   kind: ModelKind,
   input: {
+    configId?: string;
+    protocol?: ModelProtocol;
     baseUrl: string;
     modelName: string;
     apiKey: string;
@@ -706,6 +754,8 @@ export function testModelConnection(
   return request(`/api/v1/admin/model-configs/${kind}/connection-tests`, parseProbeResult, {
     method: 'POST',
     body: {
+      ...(input.configId ? { config_id: input.configId } : {}),
+      ...(input.protocol ? { protocol: input.protocol } : {}),
       base_url: input.baseUrl,
       model_name: input.modelName,
       api_key: input.apiKey,
