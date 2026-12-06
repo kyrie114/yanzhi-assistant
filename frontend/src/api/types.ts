@@ -1505,3 +1505,66 @@ export function parseCreatedAPIKey(raw: unknown): CreatedAPIKey {
     apiKey: reqString(obj, 'api_key'),
   };
 }
+
+export interface SyncSource {
+  id: string;
+  kbId: string;
+  kind: 'webpage' | 'rss';
+  url: string;
+  title: string;
+  status: 'idle' | 'ok' | 'failed';
+  lastError: string | null;
+  lastSyncedAt: string | null;
+  lastSyncedDay: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SyncRunResult {
+  source: SyncSource;
+  createdCount: number;
+  skippedCount: number;
+  documentIds: string[];
+  skipped: boolean;
+  message: string;
+}
+
+export function parseSyncSource(raw: unknown): SyncSource {
+  const obj = expectRecord(raw, 'SyncSource');
+  const rawKind = optString(obj, 'kind', 'webpage');
+  const rawStatus = optString(obj, 'status', 'idle');
+  return {
+    id: reqString(obj, 'id'),
+    kbId: optString(obj, 'kb_id', ''),
+    kind: rawKind === 'rss' ? 'rss' : 'webpage',
+    url: optString(obj, 'url', ''),
+    title: optString(obj, 'title', ''),
+    status: rawStatus === 'ok' || rawStatus === 'failed' ? rawStatus : 'idle',
+    lastError: optNullableString(obj, 'last_error'),
+    lastSyncedAt: optNullableString(obj, 'last_synced_at'),
+    lastSyncedDay: optNullableString(obj, 'last_synced_day'),
+    createdAt: optString(obj, 'created_at', ''),
+    updatedAt: optString(obj, 'updated_at', ''),
+  };
+}
+
+export function parseSyncSourceList(raw: unknown): SyncSource[] {
+  const obj = expectRecord(raw, 'SyncSourceList');
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  return rawItems.map(parseSyncSource);
+}
+
+export function parseSyncRunResult(raw: unknown): SyncRunResult {
+  const obj = expectRecord(raw, 'SyncRunResult');
+  const docIds = Array.isArray(obj.document_ids)
+    ? obj.document_ids.filter((item): item is string => typeof item === 'string')
+    : [];
+  return {
+    source: parseSyncSource(obj.source),
+    createdCount: optNumber(obj, 'created_count', 0),
+    skippedCount: optNumber(obj, 'skipped_count', 0),
+    documentIds: docIds,
+    skipped: optBoolean(obj, 'skipped', false),
+    message: optString(obj, 'message', ''),
+  };
+}

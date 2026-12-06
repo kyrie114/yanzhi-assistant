@@ -48,6 +48,7 @@ import (
 	"yanzhi/server/internal/research"
 	"yanzhi/server/internal/retrieval"
 	"yanzhi/server/internal/suggest"
+	"yanzhi/server/internal/syncsource"
 	"yanzhi/server/internal/websearch"
 	"yanzhi/server/internal/wiki"
 )
@@ -175,6 +176,8 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 	obsSvc := observe.NewService(obsMem)
 	wikiSvc := wiki.NewService(wiki.NewMemoryStore(kbStore), gw)
 	apikeySvc := apikey.NewService(apikey.NewMemoryStore(), kbStore, ret)
+	syncSvc := syncsource.NewService(syncsource.NewMemoryStore(), kbStore)
+	go syncSvc.StartScheduler(appCtx, time.Hour)
 	researchSvc := research.NewService(
 		appCtx,
 		research.NewMemoryStore(),
@@ -208,6 +211,7 @@ func newHTTPServerWithContext(appCtx context.Context, cfg config) *http.Server {
 		httpapi.WithWiki(wikiSvc),
 		httpapi.WithResearch(researchSvc),
 		httpapi.WithAPIKeys(apikeySvc),
+		httpapi.WithSyncSources(syncSvc),
 		httpapi.WithLogger(logger),
 		httpapi.WithRequestLogSink(obsMem),
 		httpapi.WithEmailRestriction(cfg.restrictEmail),
@@ -364,6 +368,8 @@ func serveDatabase() error {
 	obsSvc := observe.NewService(observe.NewPGStore(pool))
 	wikiSvc := wiki.NewService(wiki.NewPGStore(pool), gw)
 	apikeySvc := apikey.NewService(apikey.NewPGStore(pool), library, ret)
+	syncSvc := syncsource.NewService(syncsource.NewPGStore(pool), library)
+	go syncSvc.StartScheduler(ctx, time.Hour)
 	researchSvc := research.NewService(
 		ctx,
 		research.NewPGStore(pool),
@@ -405,6 +411,7 @@ func serveDatabase() error {
 			httpapi.WithWiki(wikiSvc),
 			httpapi.WithResearch(researchSvc),
 			httpapi.WithAPIKeys(apikeySvc),
+			httpapi.WithSyncSources(syncSvc),
 			httpapi.WithGraph(graphSvc),
 			httpapi.WithSuggestions(httpapi.NewLiveSuggestions(suggestMemory(models, aiClient, pool, logger, cfg.DocTimeout), library)),
 			httpapi.WithLogger(logger),

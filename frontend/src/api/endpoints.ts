@@ -42,6 +42,9 @@ import {
   parseProbeResult,
   parsePublicUser,
   parseRegisterResult,
+  parseSyncRunResult,
+  parseSyncSource,
+  parseSyncSourceList,
   parseQAFeedback,
   parseQASession,
   parseQASessionPage,
@@ -98,6 +101,8 @@ import {
   type QASession,
   type ReadingPage,
   type ResearchTask,
+  type SyncRunResult,
+  type SyncSource,
   type Tag,
   type UnresolvedReferences,
   type WikiGeneration,
@@ -909,5 +914,35 @@ export function createAPIKey(name: string): Promise<CreatedAPIKey> {
 export function revokeAPIKey(keyId: string): Promise<APIKeyRecord> {
   return request(`/api/v1/api-keys/${encodeURIComponent(keyId)}/revoke`, parseAPIKeyRecord, {
     method: 'POST',
+  });
+}
+
+export function listSyncSources(kbId: string): Promise<SyncSource[]> {
+  return request(`/api/v1/kbs/${encodeURIComponent(kbId)}/sync-sources`, parseSyncSourceList);
+}
+
+export function createSyncSource(
+  kbId: string,
+  input: { kind: 'webpage' | 'rss'; url: string; title?: string },
+): Promise<SyncSource> {
+  return request(`/api/v1/kbs/${encodeURIComponent(kbId)}/sync-sources`, parseSyncSource, {
+    method: 'POST',
+    body: {
+      kind: input.kind,
+      url: input.url,
+      title: input.title ?? '',
+    },
+  });
+}
+
+export function runSyncSource(sourceId: string): Promise<SyncRunResult> {
+  return request(`/api/v1/sync-sources/${encodeURIComponent(sourceId)}/sync`, parseSyncRunResult, {
+    method: 'POST',
+  });
+}
+
+export function deleteSyncSource(sourceId: string): Promise<void> {
+  return request(`/api/v1/sync-sources/${encodeURIComponent(sourceId)}`, noop, {
+    method: 'DELETE',
   });
 }

@@ -3,7 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import {
   createKBFAQ,
+  createSyncSource,
   deleteFAQ,
+  deleteSyncSource,
   exportCitations,
   getKB,
   importFile,
@@ -11,7 +13,9 @@ import {
   importURL,
   listDocuments,
   listKBFAQs,
+  listSyncSources,
   listTags,
+  runSyncSource,
   updateFAQ,
   uploadDocument,
 } from '../api/endpoints';
@@ -23,12 +27,19 @@ import type {
   FAQItem,
   GBTVersion,
   KB,
+  SyncSource,
   Tag,
 } from '../api/types';
 import IngestStatus from '../components/IngestStatus.vue';
 import TagManager from '../components/TagManager.vue';
 import { downloadTextFile, formatMissingCitation } from '../lib/citation';
 import { formatLineList, parseLineList } from '../lib/faq';
+import {
+  syncKindLabel,
+  syncStatusLabel,
+  validateSyncSourceInput,
+  type SyncKind,
+} from '../lib/sync';
 import {
   deriveTitleFromFileName,
   sourceTypeLabel,
@@ -118,6 +129,16 @@ const faqSimilarText = ref('');
 const faqNegativeText = ref('');
 const editingFaqId = ref<string | null>(null);
 const deletingFaqId = ref<string | null>(null);
+
+const syncSources = ref<SyncSource[]>([]);
+const syncLoading = ref(false);
+const syncKind = ref<SyncKind>('rss');
+const syncUrl = ref('');
+const syncTitle = ref('');
+const syncSubmitting = ref(false);
+const syncingId = ref<string | null>(null);
+const syncError = ref('');
+const syncMsg = ref('');
 const faqSaving = ref(false);
 const faqError = ref('');
 const faqMsg = ref('');
@@ -186,7 +207,7 @@ async function loadInitial(): Promise<void> {
     const [kbData, tagList] = await Promise.all([getKB(kbId.value), listTags()]);
     kb.value = kbData;
     tags.value = tagList;
-    await Promise.all([fetchDocuments(false), fetchFAQs()]);
+    await Promise.all([fetchDocuments(false), fetchFAQs(), fetchSyncSources()]);
   } catch (err) {
     loadError.value = err instanceof ApiError ? err.message : '加载知识库失败';
   } finally {
@@ -589,6 +610,85 @@ async function onConfirmDeleteFAQ(id: string): Promise<void> {
     faqError.value = err instanceof ApiError ? err.message : '删除 FAQ 失败';
   } finally {
     faqSaving.value = false;
+  }
+}
+
+async function fetchSyncSources(): Promise<void> {
+  syncLoading.value = true;
+  syncError.value = '';
+  try {
+    syncSources.value = await listSyncSources(kbId.value);
+  } catch (err) {
+    syncError.value = err instanceof ApiError ? err.message : '加载来源同步列表失败';
+  } finally {
+    syncLoading.value = false;
+  }
+}
+
+async function onCreateSyncSource(): Promise<void> {
+  syncError.value = '';
+  syncMsg.value = '';
+  const v = validateSyncSourceInput({
+    kind: syncKind.value,
+    url: syncUrl.value,
+    title: syncTitle.value,
+  });
+  if (!v.ok) {
+    syncError.value = v.message;
+    return;
+  }
+  syncSubmitting.value = true;
+  try {
+    const created = await createSyncSource(kbId.value, {
+      kind: v.kind,
+      url: v.url,
+      title: v.title,
+    });
+    syncSources.value = [created, ...syncSources.value];
+    syncUrl.value = '';
+    syncTitle.value = '';
+    syncMsg.value = `已添加来源「${created.title}」`;
+  } catch (err) {
+    syncError.value = err instanceof ApiError ? err.message : '添加来源失败';
+  } finally {
+    syncSubmitting.value = false;
+  }
+}
+
+async function onRunSync(sourceId: string): Promise<void> {
+  syncError.value = '';
+  syncMsg.value = '';
+  syncingId.value = sourceId;
+  try {
+    const res = await runSyncSource(sourceId);
+    syncSources.value = syncSources.value.map((s) => (s.id === sourceId ? res.source : s));
+    if (res.source.status === 'failed') {
+      syncError.value = res.source.lastError || res.message || '同步失败';
+    } else if (res.skipped) {
+      syncMsg.value = res.message || '今日已同步过，每天最多同步一次';
+    } else {
+      syncMsg.value = `同步完成，新增 ${res.createdCount} 份资料`;
+      await fetchDocuments(false);
+    }
+  } catch (err) {
+    syncError.value = err instanceof ApiError ? err.message : '同步来源失败';
+  } finally {
+    syncingId.value = null;
+  }
+}
+
+async function onDeleteSyncSource(sourceId: string): Promise<void> {
+  syncError.value = '';
+  syncMsg.value = '';
+  syncingId.value = sourceId;
+  try {
+    await deleteSyncSource(sourceId);
+    syncSources.value = syncSources.value.filter((s) => s.id !== sourceId);
+    syncMsg.value = '已移除来源同步';
+  } catch (err) {
+    syncError.value = err instanceof ApiError ? err.message : '移除来源失败';
+  } finally {
+    syncingId.value = null;
   }
 }
 
@@ -1161,6 +1261,98 @@ onBeforeUnmount(() => {
           <div v-if="item.negative.length > 0" class="form-inline" style="gap: 6px; margin-top: 6px; flex-wrap: wrap">
             <span class="muted" style="font-size: 12px">不应命中：</span>
             <span v-for="n in item.negative" :key="n" class="badge badge-warn">{{ n }}</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="page-head" style="margin-bottom: 10px">
+        <div>
+          <h2 class="card-title" style="margin-bottom: 4px">来源同步（网页 / RSS）</h2>
+          <p class="muted" style="margin: 0">
+            添加公开网页或 RSS/Atom 订阅，系统每日最多同步一次；需要登录的页面会记为失败且不会保存成资料。
+          </p>
+        </div>
+      </div>
+
+      <form class="form-inline" style="flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 12px" @submit.prevent="onCreateSyncSource">
+        <div>
+          <label for="sync-kind">来源类型</label>
+          <select id="sync-kind" v-model="syncKind" class="select" style="min-width: 120px" :disabled="syncSubmitting">
+            <option value="rss">RSS 订阅</option>
+            <option value="webpage">网页地址</option>
+          </select>
+        </div>
+        <div style="flex: 1 1 260px">
+          <label for="sync-url">来源地址</label>
+          <input
+            id="sync-url"
+            v-model="syncUrl"
+            class="input"
+            placeholder="https://example.edu.cn/feed.xml"
+            :disabled="syncSubmitting"
+          />
+        </div>
+        <div style="flex: 0 1 200px">
+          <label for="sync-title">备注名称（可选）</label>
+          <input
+            id="sync-title"
+            v-model="syncTitle"
+            class="input"
+            maxlength="120"
+            placeholder="默认取域名"
+            :disabled="syncSubmitting"
+          />
+        </div>
+        <button type="submit" class="btn btn-primary" :disabled="syncSubmitting" data-testid="add-sync-btn">
+          {{ syncSubmitting ? '添加中…' : '添加来源' }}
+        </button>
+      </form>
+
+      <div v-if="syncError" class="alert alert-error">{{ syncError }}</div>
+      <div v-if="syncMsg" class="alert alert-info">{{ syncMsg }}</div>
+
+      <div v-if="syncLoading" class="muted">正在加载来源列表…</div>
+      <div v-else-if="syncSources.length === 0" class="muted">暂无来源同步配置。</div>
+      <div v-else style="display: flex; flex-direction: column; gap: 10px">
+        <article v-for="item in syncSources" :key="item.id" class="chunk-card" :data-testid="`sync-row-${item.id}`">
+          <div class="chunk-meta" style="justify-content: space-between; flex-wrap: wrap">
+            <div class="form-inline" style="gap: 8px; flex-wrap: wrap">
+              <strong>{{ item.title }}</strong>
+              <span class="badge">{{ syncKindLabel(item.kind) }}</span>
+              <span
+                class="badge"
+                :class="item.status === 'ok' ? 'badge-info' : item.status === 'failed' ? 'badge-warn' : ''"
+                :data-testid="`sync-status-${item.id}`"
+              >
+                {{ syncStatusLabel(item.status) }}
+              </span>
+            </div>
+            <div class="form-inline" style="gap: 8px">
+              <button
+                type="button"
+                class="btn btn-sm"
+                :disabled="syncingId === item.id"
+                :data-testid="`run-sync-${item.id}`"
+                @click="onRunSync(item.id)"
+              >
+                {{ syncingId === item.id ? '同步中…' : '立即同步' }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-danger-outline btn-sm"
+                :disabled="syncingId === item.id"
+                :data-testid="`delete-sync-${item.id}`"
+                @click="onDeleteSyncSource(item.id)"
+              >
+                删除
+              </button>
+            </div>
+          </div>
+          <div class="muted" style="font-size: 12px; margin-top: 4px; word-break: break-all">{{ item.url }}</div>
+          <div v-if="item.lastError" class="alert alert-error" style="margin-top: 8px; margin-bottom: 0">
+            {{ item.lastError }}
           </div>
         </article>
       </div>
