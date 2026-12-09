@@ -6,12 +6,16 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"yanzhi/server/internal/account"
+	"yanzhi/server/internal/apikey"
 	"yanzhi/server/internal/apperr"
 	"yanzhi/server/internal/chunks"
 	"yanzhi/server/internal/citation"
@@ -21,12 +25,15 @@ import (
 	"yanzhi/server/internal/notes"
 	"yanzhi/server/internal/observe"
 	"yanzhi/server/internal/platform/clock"
+	"yanzhi/server/internal/platform/fetch"
+	"yanzhi/server/internal/preference"
 	"yanzhi/server/internal/provider"
 	"yanzhi/server/internal/qa"
 	"yanzhi/server/internal/reading"
 	"yanzhi/server/internal/research"
 	"yanzhi/server/internal/retrieval"
 	"yanzhi/server/internal/suggest"
+	"yanzhi/server/internal/syncsource"
 	"yanzhi/server/internal/wiki"
 )
 
@@ -91,6 +98,13 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 	obsSvc := observe.NewService(observe.NewMemoryStore(kbStore, gw))
 	wikiSvc := wiki.NewService(wiki.NewMemoryStore(kbStore), gw)
 	researchSvc := research.NewService(context.Background(), research.NewMemoryStore(), kbStore, gw, ret, research.WithDocTool(research.MemoryDocTool{KB: kbStore}))
+	apiKeySvc := apikey.NewService(apikey.NewMemoryStore(), kbStore, ret)
+	syncSvc := syncsource.NewService(syncsource.NewMemoryStore(), kbStore, syncsource.WithURLChecker(&fetch.Checker{
+		LookupIP: func(_ context.Context, _ string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		},
+	}))
+	prefSvc := preference.NewService(preference.NewMemoryStore())
 	docRetry := &nfrFakeDocRetry{}
 	sugFake := &nfrFakeSuggest{}
 
@@ -105,6 +119,9 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		WithObserve(obsSvc),
 		WithWiki(wikiSvc),
 		WithResearch(researchSvc),
+		WithAPIKeys(apiKeySvc),
+		WithSyncSources(syncSvc),
+		WithPreferences(prefSvc),
 		WithGraph(nfrFakeGraph{}),
 		WithGraphRetry(fakeRetry{}),
 		WithDocumentRetry(docRetry),
@@ -181,6 +198,33 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	turnAID := uuid.NewString()
+	if err := qaStore.SaveTurn(context.Background(), sessA.Title, qa.PersistTurn{
+		ID:         turnAID,
+		SessionID:  sessA.ID,
+		Question:   "SECRET-TURN-Q",
+		Answer:     "SECRET-TURN-A",
+		AnswerKind: "kb",
+		CreatedAt:  time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	keyA, err := apiKeySvc.CreateKey(context.Background(), meA.ID, "SECRET-APIKEY-A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncA, err := syncSvc.CreateSource(context.Background(), meA.ID, kbA.ID, syncsource.CreateInput{
+		Kind:  syncsource.KindRSS,
+		URL:   "https://example.invalid/feed.xml",
+		Title: "SECRET-SYNC-A",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefA, err := prefSvc.CreateCandidate(context.Background(), meA.ID, preference.CreateInput{Kind: preference.KindLanguage, Value: "英文"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	secrets := []string{secretTitle, secretChunk, secretTag, secretSess, "SECRET-NODE-NAME", "SECRET-SUGGEST-Q1", "SECRET-UNRESOLVED-REF"}
 
@@ -235,6 +279,14 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		{"get_research_task", http.MethodGet, "/api/v1/research-tasks/00000000-0000-4000-8000-000000000006", nil},
 		{"stream_research_task", http.MethodGet, "/api/v1/research-tasks/00000000-0000-4000-8000-000000000006/events", nil},
 		{"stop_research_task", http.MethodPost, "/api/v1/research-tasks/00000000-0000-4000-8000-000000000006/stop", nil},
+		{"put_turn_feedback", http.MethodPut, "/api/v1/qa/turns/" + turnAID + "/feedback", map[string]any{"rating": "up"}},
+		{"revoke_apikey", http.MethodPost, "/api/v1/api-keys/" + keyA.ID + "/revoke", nil},
+		{"list_sync_sources", http.MethodGet, "/api/v1/kbs/" + kbA.ID + "/sync-sources", nil},
+		{"create_sync_source", http.MethodPost, "/api/v1/kbs/" + kbA.ID + "/sync-sources", map[string]any{"kind": "rss", "url": "https://example.invalid/x.xml"}},
+		{"run_sync_source", http.MethodPost, "/api/v1/sync-sources/" + syncA.ID + "/sync", nil},
+		{"delete_sync_source", http.MethodDelete, "/api/v1/sync-sources/" + syncA.ID, nil},
+		{"confirm_preference", http.MethodPost, "/api/v1/preferences/" + prefA.ID + "/confirm", nil},
+		{"delete_preference", http.MethodDelete, "/api/v1/preferences/" + prefA.ID, nil},
 	}
 
 	for _, actor := range []struct {
@@ -279,6 +331,8 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		{"/api/v1/kbs", map[string]string{"name": "admin-kb"}},
 		{"/api/v1/tags", map[string]string{"name": "admin-tag"}},
 		{"/api/v1/qa/sessions", map[string]string{"title": "admin-sess"}},
+		{"/api/v1/api-keys", map[string]string{"name": "admin-key"}},
+		{"/api/v1/preferences", map[string]string{"kind": "language", "value": "英文"}},
 	} {
 		st, _, b := do(t, h, http.MethodPost, c.path, adminToken, c.body)
 		mustError(t, st, b, http.StatusForbidden, "FORBIDDEN", "没有权限执行此操作")
@@ -290,10 +344,12 @@ func TestNFR05_IDORMatrixAllSlice1Endpoints(t *testing.T) {
 		t.Fatalf("owner retry failed: status=%d called=%d body=%s", st, docRetry.called, body)
 	}
 
-	// Normal users cannot query /admin/logs (403 FORBIDDEN)
+	// Normal users cannot query /admin/logs or /admin/feedback/export (403 FORBIDDEN)
 	for _, tok := range []string{tokenA, tokenB} {
-		st, _, b := do(t, h, http.MethodGet, "/api/v1/admin/logs", tok, nil)
-		mustError(t, st, b, http.StatusForbidden, "FORBIDDEN", "没有权限执行此操作")
+		for _, ap := range []string{"/api/v1/admin/logs", "/api/v1/admin/feedback/export"} {
+			st, _, b := do(t, h, http.MethodGet, ap, tok, nil)
+			mustError(t, st, b, http.StatusForbidden, "FORBIDDEN", "没有权限执行此操作")
+		}
 	}
 }
 

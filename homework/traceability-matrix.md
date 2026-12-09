@@ -3,14 +3,14 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | YZ-RTM-001 |
-| 版本 | 1.5 |
+| 版本 | 1.6 |
 | 状态 | 评审稿 |
-| 日期 | 2026-11-27 |
+| 日期 | 2026-12-09 |
 | 关联文档 | [requirements.md](../docs/requirements/requirements.md)、[user-stories.md](../docs/requirements/user-stories.md)、[acceptance-criteria.md](../docs/requirements/acceptance-criteria.md) |
 
 一行对应一组功能需求与用户故事。一个故事关联多项功能时拆成多行，每条验收标准只出现在一行中。优先级与用户故事一致。
 
-1.1（2026-10-11）建立本表时状态均为待开发。1.2（2026-10-30）只把 FR-04 改为 PDF 文本层已可解析。1.3（2026-11-13）补充内存模式 FR-01、FR-02、FR-03、FR-04（AC-04-04）、FR-05 功能与接口测试。1.4（2026-11-26）对齐已落地功能与实际测试路径。1.5（2026-11-27）围绕发布就绪收口 NFR-04/05/06/07/08/09 本地与 CI 自动化门禁、补齐 NFR-01/02/03/10/11 可复现脚本（真机压测与人工抽检诚实标为「脚本已就绪，待真机签收」）。
+1.1（2026-10-11）建立本表时状态均为待开发。1.2（2026-10-30）只把 FR-04 改为 PDF 文本层已可解析。1.3（2026-11-13）补充内存模式 FR-01、FR-02、FR-03、FR-04（AC-04-04）、FR-05 功能与接口测试。1.4（2026-11-26）对齐已落地功能与实际测试路径。1.5（2026-11-27）围绕发布就绪收口 NFR-04/05/06/07/08/09 本地与 CI 自动化门禁、补齐 NFR-01/02/03/10/11 可复现脚本（真机压测与人工抽检诚实标为「脚本已就绪，待真机签收」）。1.6（2026-12-09）落地多协议多配置 LLM 管理及 FR-25 至 FR-28 全套实现与前端界面，补齐 `013`–`016` 迁移的 PGStore 集成测试并把 FR-25..28 并入 NFR-05 IDOR 矩阵。
 
 验证方式：主服务使用 Go 测试，外部模型使用替身；docreader 使用 pytest；浏览器端到端使用 Playwright；评测和页码抽检由人完成。
 
@@ -45,10 +45,10 @@
 | 25 | FR-22 | US-23 | AC-23-01, AC-23-02, AC-23-03, AC-23-04 | 应该 | 接口、docreader 单元 | `docreader/docreader/parser/{pdf.py,formats.py}`、`docreader/tests/{test_formats.py,test_parse_stream.py}`、`server/internal/provider/openai_vision_test.go`、`server/internal/ingest/{multimodal_test.go,multimodal_pg_test.go}` | 已完成（扫描件页面提图与视觉 OCR 物理页码写回、`document_tables` 表格结构化与单元格检索、嵌图描述超时降级、录音转写与失败隔离均已实现并在单元/PG 用例核验） |
 | 26 | FR-23 | US-24 | AC-24-01, AC-24-02, AC-24-03 | 应该 | 单元、接口、端到端（内存态） | `server/internal/observe/log_test.go`、`observe_test.go`、`frontend/tests/observe.test.ts` | 已完成（`/admin/logs` 固定 50 条分页与零敏感脱敏、`/documents/{id}/ingest` 五阶段拆解与 IDOR 404/403 矩阵及前端页面均已实测；PG 集成测试因本地 Docker 离线跳过） |
 | 27 | FR-24 | US-25 | AC-25-01, AC-25-02 | 应该 | 单元、接口、端到端 | `server/internal/platform/mailer/mailer_test.go`、`server/internal/emailauth/{service_test.go,pg_store_test.go}`、`server/internal/httpapi/emailauth_test.go`、`frontend/tests/emailauth.test.ts` | 已完成（24 小时邮箱验证与未验证 403 `EMAIL_UNVERIFIED` 门控、发信失败降级、30 分钟单次密码重置与防枚举探测 503/200、旧密码与旧 JWT 失效、前端验证/找回页及 CI 真实 PostgreSQL 集成测试均已通过） |
-| 28 | FR-25 | US-26 | AC-26-01, AC-26-02 | 可以 | 接口、前端 | server/internal/qa/feedback_test.go, server/internal/httpapi/feedback_test.go, frontend/tests/feedback.test.ts | 已完成 |
-| 29 | FR-26 | US-27 | AC-27-01, AC-27-02 | 可以 | 接口、前端 | server/internal/apikey/apikey_test.go, server/internal/httpapi/apikey_test.go, frontend/tests/apikeys.test.ts | 已完成 |
-| 30 | FR-27 | US-28 | AC-28-01, AC-28-02 | 可以 | 接口、前端 | server/internal/syncsource/sync_test.go, server/internal/httpapi/sync_test.go, frontend/tests/sync.test.ts | 已完成 |
-| 31 | FR-28 | US-29 | AC-29-01, AC-29-02 | 可以 | 接口、前端 | server/internal/preference/preference_test.go, server/internal/httpapi/preference_test.go, frontend/tests/preferences.test.ts | 已完成 |
+| 28 | FR-25 | US-26 | AC-26-01, AC-26-02 | 可以 | 单元、接口、PG 集成、前端 | `server/internal/qa/{feedback_test.go,pg_store_test.go}`、`server/internal/httpapi/{feedback_test.go,nfr_idor_matrix_test.go}`、`frontend/tests/feedback.test.ts` | 已完成 |
+| 29 | FR-26 | US-27 | AC-27-01, AC-27-02 | 可以 | 单元、接口、PG 集成、前端 | `server/internal/apikey/{apikey_test.go,pg_store_test.go}`、`server/internal/httpapi/{apikey_test.go,nfr_idor_matrix_test.go}`、`frontend/tests/apikeys.test.ts` | 已完成 |
+| 30 | FR-27 | US-28 | AC-28-01, AC-28-02 | 可以 | 单元、接口、PG 集成、前端 | `server/internal/syncsource/{sync_test.go,pg_store_test.go}`、`server/internal/httpapi/{sync_test.go,nfr_idor_matrix_test.go}`、`frontend/tests/sync.test.ts` | 已完成 |
+| 31 | FR-28 | US-29 | AC-29-01, AC-29-02 | 可以 | 单元、接口、PG 集成、前端 | `server/internal/preference/{preference_test.go,pg_store_test.go}`、`server/internal/httpapi/{preference_test.go,nfr_idor_matrix_test.go}`、`frontend/tests/preferences.test.ts` | 已完成 |
 | 32 | FR-29 | US-30 | AC-30-01, AC-30-02, AC-30-03, AC-30-04, AC-30-05, AC-30-06, AC-30-07, AC-30-08 | 应该 | 接口、端到端 | `server/internal/reading/{reading_test.go,pg_store_test.go}`、`server/internal/httpapi/{reading_test.go,nfr_idor_matrix_test.go}`、`frontend/tests/reading.test.ts`、`frontend/e2e/layout-1366.spec.ts` | 已完成（Go 单测与 PG 集成、HTTP/IDOR、Vitest 与 live Compose 实测全绿） |
 
 ## 2 质量需求
@@ -59,7 +59,7 @@
 | NFR-02 | AC-06-07 | `server/cmd/perfseed`（5,000 切块）、`perf/k6/nfr02_qa_latency.js` 及流式探测 | 部分通过（5,000 切块检索 P50=161.23ms / P95=260.42ms ≤ 2000ms 已达标；首字 P50=528.8ms，因免费对话模型偶发 60s 排队致首字 P95=61.64s，`k6` 50 轮整轮结束 P95=6.85s、失败率 1.92%，待稳定付费接口复验首字 P95） |
 | NFR-03 | AC-03-01 | `perf/bench_ingest_10pdfs.py`（10 篇 20 页文本 PDF；CI 已跑 `--dry-run`） | 已完成（本机 Compose + `BAAI/bge-m3` 实测 10 篇全部「已完成」，最大耗时 0.547s ≤ 60s） |
 | NFR-04 | AC-02-04, AC-02-05, AC-02-06, AC-02-08 | `server/internal/httpapi/nfr_idor_matrix_test.go`（50MB 精确边界）、`knowledge_test.go`、`pdfcheck_test.go`、`frontend/tests/validate.test.ts` | 已完成（本地/CI 全绿） |
-| NFR-05 | AC-04-03, AC-05-05, AC-08-01, AC-08-02, AC-08-05, AC-10-04, AC-15-01..04, AC-17-01..03, AC-18-01..03, AC-19-02, AC-21-01..04, AC-24-01..03, AC-30-06 | `server/internal/httpapi/nfr_idor_matrix_test.go`、`graph_test.go`、`suggest_mount_test.go`、`browse_pg_test.go`、`reading_test.go`、`chunk_test.go`、`notes_test.go`、`faq_test.go`、`observe_test.go`、`wiki_test.go`、`research_test.go` | 已完成（第一切片与 FR-14/FR-16/FR-17/FR-18/FR-20/FR-23/FR-29 全部列出条目均已通过 IDOR/越权矩阵实测） |
+| NFR-05 | AC-04-03, AC-05-05, AC-08-01, AC-08-02, AC-08-05, AC-10-04, AC-15-01..04, AC-17-01..03, AC-18-01..03, AC-19-02, AC-21-01..04, AC-24-01..03, AC-26-01..29-02, AC-30-06 | `server/internal/httpapi/nfr_idor_matrix_test.go`、`graph_test.go`、`suggest_mount_test.go`、`browse_pg_test.go`、`reading_test.go`、`chunk_test.go`、`notes_test.go`、`faq_test.go`、`observe_test.go`、`wiki_test.go`、`research_test.go`、`feedback_test.go`、`apikey_test.go`、`sync_test.go`、`preference_test.go` | 已完成（全量个人资源与 FR-25..29 均已并入 IDOR/越权矩阵实测） |
 | NFR-06 | AC-01-01, AC-01-06, AC-01-07, AC-08-03, AC-08-04, AC-09-02 | `cryptobox/aes_test.go`、`identity/service_pg_test.go`（同秒改密 `sv`）、`password_session_test.go`、`nfr_idor_matrix_test.go`（路径隔离）、`nginx.conf` | 已完成（本地/CI 全绿） |
 | NFR-07 | AC-06-05, AC-24-01, AC-24-03 | `platform/applog/logger_test.go`、`httpapi/nfr_security_log_test.go`（6 类哨兵零泄漏）、`request_logs` 与 `model_call_logs` 全路径落库 | 已完成（本地/CI 全绿） |
 | NFR-08 | AC-03-05, AC-03-06, AC-03-08, AC-07-06 | `jobs/jobs_pg_test.go`、`ingest/fault_test.go`、`graph/attempt_test.go`、`POST /api/v1/documents/{id}/retries` | 已完成（本地单测 + CI PG 故障注入全绿） |
