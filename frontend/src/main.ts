@@ -2,8 +2,11 @@ import { createApp } from 'vue';
 import App from './App.vue';
 import { setUnauthorizedHandler } from './api/http';
 import { clearSession } from './auth';
+import { initTheme } from './lib/theme';
 import { router } from './router';
 import './styles.css';
+
+initTheme();
 
 setUnauthorizedHandler(() => {
   clearSession();

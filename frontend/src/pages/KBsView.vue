@@ -96,10 +96,11 @@ onMounted(loadAll);
           type="text"
           class="hero-ask-input"
           maxlength="500"
-          placeholder="输入问题，按 Enter 进入对话…"
+          placeholder="快速向全部科研文献提问…"
           aria-label="快速向文献提问"
           @keydown.enter.prevent="onQuickAsk"
         />
+        <kbd class="kbd-hint" aria-hidden="true">Enter</kbd>
         <button type="button" class="btn btn-primary" @click="onQuickAsk">进入对话</button>
       </div>
     </div>

@@ -405,7 +405,7 @@ async function onDelete(card: ModelCardState, id: string): Promise<void> {
             "
             :style="
               cfg.id === cards[def.kind].editingId
-                ? { borderColor: 'var(--primary)', background: 'var(--bg-subtle, rgba(59,130,246,0.06))' }
+                ? { borderColor: 'var(--primary)', background: 'var(--primary-soft)' }
                 : undefined
             "
           >
