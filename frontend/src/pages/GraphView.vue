@@ -28,6 +28,7 @@ import type {
 } from '../api/types';
 import GraphCanvas from '../components/graph/GraphCanvas.vue';
 import {
+  ENTITY_ORDER,
   filterGraph,
   getEntityMeta,
   getRelationLabel,
@@ -88,6 +89,28 @@ const typeCounts = computed<Record<string, number>>(() => {
   }
   return counts;
 });
+
+const presentTypes = computed(() => {
+  const remaining = new Set(Object.keys(typeCounts.value).filter((t) => (typeCounts.value[t] ?? 0) > 0));
+  const ordered: string[] = [];
+  for (const t of ENTITY_ORDER) {
+    if (remaining.has(t)) {
+      ordered.push(t);
+      remaining.delete(t);
+    }
+  }
+  for (const rest of remaining) {
+    ordered.push(rest);
+  }
+  return ordered;
+});
+
+const hasActiveFilters = computed(() => searchQuery.value.trim() !== '' || hiddenTypes.value.length > 0);
+
+function clearFilters(): void {
+  searchQuery.value = '';
+  hiddenTypes.value = [];
+}
 
 const filteredGraph = computed(() => {
   const rawNodes = view.value?.nodes ?? [];
@@ -526,46 +549,73 @@ onBeforeUnmount(stopPoll);
 
       <template v-else>
         <div class="graph-toolbar">
-          <div class="graph-search-box">
-            <svg class="graph-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8" />
-              <path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-            </svg>
-            <input
-              id="graph-search"
-              v-model="searchQuery"
-              class="input graph-search-input"
-              placeholder="搜索实体名称或类型…"
-              aria-label="搜索图谱实体"
-            />
+          <div class="graph-toolbar-top">
+            <div class="graph-search-box">
+              <svg class="graph-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8" />
+                <path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <input
+                id="graph-search"
+                v-model="searchQuery"
+                class="input graph-search-input"
+                placeholder="搜索实体名称或类型…"
+                aria-label="搜索图谱实体"
+              />
+            </div>
+
+            <div class="form-inline" style="gap: 12px">
+              <div class="meta-row">
+                <span>显示 {{ filteredGraph.nodes.length }} / {{ view.nodes.length }} 节点</span>
+                <span>·</span>
+                <span>{{ filteredGraph.edges.length }} 条关系</span>
+              </div>
+              <div class="segmented" role="tablist" aria-label="图谱视图模式">
+                <button
+                  type="button"
+                  class="segmented-item"
+                  :class="{ active: viewMode === 'canvas' }"
+                  data-testid="graph-mode-canvas"
+                  @click="viewMode = 'canvas'"
+                >
+                  图谱画布
+                </button>
+                <button
+                  type="button"
+                  class="segmented-item"
+                  :class="{ active: viewMode === 'list' }"
+                  data-testid="graph-mode-list"
+                  @click="viewMode = 'list'"
+                >
+                  列表视图
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div class="form-inline" style="gap: 12px">
-            <div class="meta-row">
-              <span>显示 {{ filteredGraph.nodes.length }} / {{ view.nodes.length }} 节点</span>
-              <span>·</span>
-              <span>{{ filteredGraph.edges.length }} 条关系</span>
-            </div>
-            <div class="segmented" role="tablist" aria-label="图谱视图模式">
-              <button
-                type="button"
-                class="segmented-item"
-                :class="{ active: viewMode === 'canvas' }"
-                data-testid="graph-mode-canvas"
-                @click="viewMode = 'canvas'"
-              >
-                图谱画布
-              </button>
-              <button
-                type="button"
-                class="segmented-item"
-                :class="{ active: viewMode === 'list' }"
-                data-testid="graph-mode-list"
-                @click="viewMode = 'list'"
-              >
-                列表视图
-              </button>
-            </div>
+          <div v-if="presentTypes.length > 0" class="graph-filter-row" aria-label="实体类型过滤胶囊">
+            <button
+              v-for="t in presentTypes"
+              :key="t"
+              type="button"
+              class="graph-legend-pill"
+              :class="{ 'is-hidden': hiddenTypes.includes(t) }"
+              :data-testid="`graph-filter-${t}`"
+              @click="toggleTypeFilter(t)"
+            >
+              <span class="entity-dot" :style="{ backgroundColor: getEntityMeta(t).color }" aria-hidden="true" />
+              <span>{{ getEntityMeta(t).label }}</span>
+              <span class="muted" style="font-size: 11px">{{ typeCounts[t] }}</span>
+            </button>
+            <button
+              v-if="hasActiveFilters"
+              type="button"
+              class="btn btn-sm btn-ghost"
+              data-testid="graph-clear-filters"
+              @click="clearFilters"
+            >
+              清除筛选
+            </button>
           </div>
         </div>
 
@@ -577,6 +627,7 @@ onBeforeUnmount(stopPoll);
             :selected-id="selectedId"
             :hidden-types="hiddenTypes"
             :type-counts="typeCounts"
+            :show-legend="false"
             @select-node="selectNode"
             @select-edge="selectEdge"
             @toggle-type="toggleTypeFilter"

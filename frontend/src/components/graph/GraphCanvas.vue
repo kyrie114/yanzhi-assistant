@@ -15,13 +15,19 @@ import {
   type NodePosition,
 } from '../../lib/graphLayout';
 
-const props = defineProps<{
-  nodes: GraphNode[];
-  edges: GraphEdge[];
-  selectedId: string;
-  hiddenTypes: string[];
-  typeCounts: Record<string, number>;
-}>();
+const props = withDefaults(
+  defineProps<{
+    nodes: GraphNode[];
+    edges: GraphEdge[];
+    selectedId: string;
+    hiddenTypes: string[];
+    typeCounts: Record<string, number>;
+    showLegend?: boolean;
+  }>(),
+  {
+    showLegend: true,
+  },
+);
 
 const emit = defineEmits<{
   selectNode: [node: GraphNode];
@@ -414,7 +420,7 @@ function onPointerUp(): void {
       </button>
     </div>
 
-    <div v-if="legendTypes.length > 0" class="graph-legend" aria-label="实体类型筛选">
+    <div v-if="props.showLegend && legendTypes.length > 0" class="graph-legend" aria-label="实体类型筛选">
       <button
         v-for="t in legendTypes"
         :key="t"
