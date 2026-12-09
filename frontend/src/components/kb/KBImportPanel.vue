@@ -316,14 +316,25 @@ async function onImportText(): Promise<void> {
     <form v-if="importTab === 'file'" @submit.prevent="onUpload">
       <div class="form-row">
         <label for="pdf-file">选择文件（PDF / 文档 / 表格 / 图片 / 录音）</label>
-        <input
-          id="pdf-file"
-          ref="fileInput"
-          type="file"
-          :accept="SUPPORTED_IMPORT_ACCEPT"
-          :disabled="uploading"
-          @change="onFileChange"
-        />
+        <div class="file-dropzone">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" style="color: var(--primary)" aria-hidden="true">
+            <path d="M12 16V5m0 0-4 4m4-4 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <span style="font-weight: 600; color: var(--text)">
+            {{ selectedFile ? selectedFile.name : '点击选择或拖放科研资料文件' }}
+          </span>
+          <span class="muted">支持 PDF、Word、Markdown、TXT、图片与录音，上限 50 MB</span>
+          <input
+            id="pdf-file"
+            ref="fileInput"
+            class="file-drop-input"
+            type="file"
+            :accept="SUPPORTED_IMPORT_ACCEPT"
+            :disabled="uploading"
+            @change="onFileChange"
+          />
+        </div>
       </div>
 
       <div class="form-row">

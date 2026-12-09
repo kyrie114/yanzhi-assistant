@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   confirmPreference,
@@ -64,10 +64,19 @@ const selectedTagIds = ref<string[]>([]);
 const selectedDocIds = ref<string[]>([]);
 
 const questionInput = ref('');
+const questionEl = ref<HTMLTextAreaElement | null>(null);
+const threadEl = ref<HTMLElement | null>(null);
 const webSearch = ref(false);
 const suggestions = ref<string[]>([]);
 const suggestionsUnsupported = ref(false);
 const askedQuestion = ref('');
+
+const FALLBACK_STARTERS = [
+  { title: '梳理核心观点与方法', prompt: '请总结当前知识库文献的核心研究方法与主要结论，并标明页码依据。' },
+  { title: '对比不同实验结果', prompt: '对比所选资料中的实验设计与评估指标差异。' },
+  { title: '定位术语与关键定义', prompt: '检索文献中关于关键概念的定义并给出原始出处。' },
+  { title: '检查方法局限性', prompt: '汇总所选论文中作者提到的局限性与未来改进方向。' },
+];
 
 interface LiveTurnView {
   question: string;
@@ -171,6 +180,24 @@ async function loadSuggestions(): Promise<void> {
 
 function useSuggestion(question: string): void {
   questionInput.value = question;
+  void nextTick(() => {
+    questionEl.value?.focus();
+  });
+}
+
+function onComposerKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    void onAsk();
+  }
+}
+
+function scrollThreadToBottom(): void {
+  void nextTick(() => {
+    if (threadEl.value) {
+      threadEl.value.scrollTop = threadEl.value.scrollHeight;
+    }
+  });
 }
 
 async function refreshSessions(): Promise<void> {
@@ -522,13 +549,24 @@ watch(sessionIdParam, (nextId, prevId) => {
   }
 });
 
+watch(
+  () => [activeSession.value?.turns.length ?? 0, liveTurn.value?.state.answer ?? ''] as const,
+  () => {
+    scrollThreadToBottom();
+  },
+);
+
 onMounted(async () => {
+  if (typeof route.query.q === 'string' && route.query.q.trim()) {
+    questionInput.value = route.query.q.trim();
+  }
   await Promise.all([
     refreshSessions(),
     loadResources(),
     loadSessionDetail(sessionIdParam.value),
     refreshPendingPreferences(),
   ]);
+  scrollThreadToBottom();
 });
 
 onBeforeUnmount(() => {
@@ -540,21 +578,22 @@ onBeforeUnmount(() => {
 <template>
   <div class="qa-layout">
     <aside class="qa-sidebar">
-      <div class="form-inline" style="justify-content: space-between">
-        <strong style="font-size: var(--text-heading)">问答会话</strong>
-        <button
-          type="button"
-          class="btn btn-primary btn-sm"
-          :disabled="creatingSession"
-          @click="onCreateSession"
-        >
-          {{ creatingSession ? '创建中…' : '新建会话' }}
-        </button>
-      </div>
+      <button
+        type="button"
+        class="btn btn-primary"
+        style="width: 100%"
+        :disabled="creatingSession"
+        @click="onCreateSession"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+        <span>{{ creatingSession ? '创建中…' : '新建对话' }}</span>
+      </button>
 
       <div v-if="sidebarError" class="alert alert-error" style="margin-bottom: 0">{{ sidebarError }}</div>
 
-      <div v-if="sessions.length === 0" class="empty-state">暂无历史会话</div>
+      <div v-if="sessions.length === 0" class="empty-state">暂无历史对话</div>
       <div v-else class="qa-session-list">
         <div
           v-for="s in sessions"
@@ -580,7 +619,7 @@ onBeforeUnmount(() => {
             <RouterLink class="qa-session-title" :to="`/qa/${s.id}`">{{ s.title }}</RouterLink>
             <div class="form-inline" style="justify-content: space-between; gap: 6px">
               <span class="muted">{{ formatBeijingTime(s.updatedAt) }}</span>
-              <div class="form-inline" style="gap: 2px">
+              <div class="form-inline qa-session-actions" style="gap: 2px">
                 <button type="button" class="btn btn-ghost btn-sm" @click="startRename(s)">重命名</button>
                 <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" @click="deletingId = s.id">
                   删除
@@ -593,43 +632,6 @@ onBeforeUnmount(() => {
     </aside>
 
     <section class="qa-main">
-      <div
-        v-if="pendingPreferences.length > 0"
-        class="alert alert-info"
-        data-testid="qa-pending-prefs"
-        style="margin-bottom: 0"
-      >
-        <div style="font-weight: 600; margin-bottom: 6px">检测到可复用的使用偏好（确认后才会在后续会话生效）：</div>
-        <div style="display: flex; flex-direction: column; gap: 6px">
-          <div
-            v-for="pref in pendingPreferences"
-            :key="pref.id"
-            class="form-inline"
-            style="justify-content: space-between"
-          >
-            <span>{{ preferenceKindLabel(pref.kind) }}：<strong>{{ pref.value }}</strong></span>
-            <div class="form-inline" style="gap: 6px">
-              <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                :disabled="prefActingId === pref.id"
-                @click="onConfirmPendingPref(pref.id)"
-              >
-                确认生效
-              </button>
-              <button
-                type="button"
-                class="btn btn-sm"
-                :disabled="prefActingId === pref.id"
-                @click="onDismissPendingPref(pref.id)"
-              >
-                忽略删除
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <QAScopeBar
         v-model:scope-type="scopeType"
         v-model:selected-kb-id="selectedKbId"
@@ -640,132 +642,238 @@ onBeforeUnmount(() => {
         :ready-docs="readyDocs"
       />
 
-      <div v-if="sessionError" class="alert alert-error" style="margin-bottom: 0">{{ sessionError }}</div>
-
-      <template v-if="activeSession">
-        <div
-          v-if="activeSession.turns.length === 0 && !liveTurn"
-          class="empty-state"
-        >
-          当前会话「{{ activeSession.title }}」暂无问答记录，请在下方输入问题。
-        </div>
-
-        <QATurnCard
-          v-for="turn in activeSession.turns"
-          :key="turn.id"
-          v-model:show-retrieval="showRetrieval"
-          :turn="turn"
-          :retrieval-items="retrievalHistory[turn.id]"
-          :saving-feedback="feedbackSavingTurnId === turn.id"
-          :down-editing="downEditingTurnId === turn.id"
-          :feedback-error="feedbackErrorTurnId === turn.id ? feedbackError : ''"
-          @upvote="onUpvoteTurn"
-          @toggle-down="onToggleDownPicker"
-          @downvote="onDownvoteTurn"
-          @cancel-down="downEditingTurnId = null"
-        />
-      </template>
-
-      <article v-if="liveTurn" class="qa-turn-card">
-        <div class="qa-question">{{ liveTurn.question }}</div>
-
-        <div v-if="liveTurn.state.phase === 'streaming'" class="alert alert-info" style="margin-bottom: 10px">
-          {{ stageText }}
-        </div>
-
-        <div v-if="liveTurn.state.retrieval.length > 0" class="retrieval-box">
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm"
-            style="margin-bottom: 6px; padding-left: 4px"
-            @click="showRetrieval = !showRetrieval"
+      <div ref="threadEl" class="qa-thread">
+        <div class="qa-thread-inner">
+          <div
+            v-if="pendingPreferences.length > 0"
+            class="alert alert-info"
+            data-testid="qa-pending-prefs"
+            style="margin-bottom: 0"
           >
-            本次检索（{{ liveTurn.state.retrieval.length }} 条候选）{{ showRetrieval ? '▾' : '▸' }}
-          </button>
-          <ul v-if="showRetrieval" style="margin: 0; padding-left: 18px">
-            <li
-              v-for="item in liveTurn.state.retrieval"
-              :key="item.alias + (item.chunkId || item.url || '')"
-            >
-              <span>[{{ item.alias }}] {{ item.label }}</span>
-              <span v-if="item.origin === 'web'" class="badge badge-info" style="margin-left: 6px">
-                公开网页
-              </span>
-              <span v-if="item.graphSupplement" class="badge badge-warn" style="margin-left: 6px">
-                图谱补充
-              </span>
-            </li>
-          </ul>
-        </div>
+            <div style="font-weight: 600; margin-bottom: 6px">检测到可复用的使用偏好（确认后才会在后续会话生效）：</div>
+            <div style="display: flex; flex-direction: column; gap: 6px">
+              <div
+                v-for="pref in pendingPreferences"
+                :key="pref.id"
+                class="form-inline"
+                style="justify-content: space-between"
+              >
+                <span>{{ preferenceKindLabel(pref.kind) }}：<strong>{{ pref.value }}</strong></span>
+                <div class="form-inline" style="gap: 6px">
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    :disabled="prefActingId === pref.id"
+                    @click="onConfirmPendingPref(pref.id)"
+                  >
+                    确认生效
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    :disabled="prefActingId === pref.id"
+                    @click="onDismissPendingPref(pref.id)"
+                  >
+                    忽略删除
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
 
-        <div v-if="liveTurn.state.answer" class="qa-answer">{{ liveTurn.state.answer }}</div>
+          <div v-if="sessionError" class="alert alert-error" style="margin-bottom: 0">{{ sessionError }}</div>
 
-        <div v-if="liveTurn.state.phase === 'cancelled'" class="alert alert-warn" style="margin-top: 10px; margin-bottom: 0">
-          {{ liveTurn.state.error?.message || '已停止生成' }}
-        </div>
-        <div v-else-if="liveTurn.state.phase === 'failed'" class="alert alert-error" style="margin-top: 10px; margin-bottom: 0">
-          {{ liveTurn.state.error?.message || '生成失败' }}
-          <span v-if="liveTurn.state.error?.requestId" class="muted" style="margin-left: 8px">
-            请求 ID：{{ liveTurn.state.error.requestId }}
-          </span>
-        </div>
-
-        <CitationList
-          :citations="liveTurn.state.citations"
-          :external-sources="liveTurn.state.externalSources"
-        />
-      </article>
-
-      <div v-if="suggestions.length > 0" class="card" style="margin-bottom: 0">
-        <h2 class="card-title">推荐问题</h2>
-        <div class="tag-chip-list">
-          <button
-            v-for="item in suggestions"
-            :key="item"
-            type="button"
-            class="btn btn-sm"
-            :disabled="isStreaming"
-            @click="useSuggestion(item)"
+          <div
+            v-if="(!activeSession || activeSession.turns.length === 0) && !liveTurn"
+            class="qa-welcome"
           >
-            {{ item }}
-          </button>
-        </div>
-      </div>
+            <div class="qa-welcome-emblem" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M12 3l2.2 5.4L20 10.6l-5.8 2.2L12 18.2l-2.2-5.4L4 10.6l5.8-2.2L12 3Z"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </div>
+            <h1 class="qa-welcome-title">
+              {{ activeSession ? activeSession.title : '有什么科研问题，直接问我' }}
+            </h1>
+            <p class="qa-welcome-sub">
+              基于当前检索范围内的知识库原文与 FAQ 生成回答，每条结论均附原始页码出处；在下方对话框输入即可开启多轮对话。
+            </p>
+            <div v-if="suggestions.length > 0" class="qa-starter-grid">
+              <button
+                v-for="item in suggestions"
+                :key="item"
+                type="button"
+                class="qa-starter-card"
+                :disabled="isStreaming"
+                @click="useSuggestion(item)"
+              >
+                <span class="qa-starter-title">{{ item }}</span>
+                <span class="qa-starter-hint">点击填入下方提问框</span>
+              </button>
+            </div>
+            <div v-else class="qa-starter-grid">
+              <button
+                v-for="starter in FALLBACK_STARTERS"
+                :key="starter.title"
+                type="button"
+                class="qa-starter-card"
+                :disabled="isStreaming"
+                @click="useSuggestion(starter.prompt)"
+              >
+                <span class="qa-starter-title">{{ starter.title }}</span>
+                <span class="qa-starter-hint">{{ starter.prompt }}</span>
+              </button>
+            </div>
+          </div>
 
-      <form class="card" style="margin-bottom: 0" @submit.prevent="onAsk">
-        <div v-if="askError" class="alert alert-error">{{ askError }}</div>
-        <div class="form-row">
-          <label for="qa-question">输入问题</label>
-          <textarea
-            id="qa-question"
-            v-model="questionInput"
-            class="textarea"
-            maxlength="4000"
-            placeholder="请输入基于知识库资料的问题…"
-            :disabled="isStreaming"
-          />
-        </div>
-        <div class="form-inline" style="justify-content: space-between">
-          <label class="form-inline" style="cursor: pointer">
-            <input v-model="webSearch" type="checkbox" :disabled="isStreaming" />
-            <span>本次提问补充公开网页检索</span>
-          </label>
-          <div class="form-inline">
+          <template v-if="activeSession && activeSession.turns.length > 0">
+            <QATurnCard
+              v-for="turn in activeSession.turns"
+              :key="turn.id"
+              v-model:show-retrieval="showRetrieval"
+              :turn="turn"
+              :retrieval-items="retrievalHistory[turn.id]"
+              :saving-feedback="feedbackSavingTurnId === turn.id"
+              :down-editing="downEditingTurnId === turn.id"
+              :feedback-error="feedbackErrorTurnId === turn.id ? feedbackError : ''"
+              @upvote="onUpvoteTurn"
+              @toggle-down="onToggleDownPicker"
+              @downvote="onDownvoteTurn"
+              @cancel-down="downEditingTurnId = null"
+            />
+          </template>
+
+          <article v-if="liveTurn" class="qa-turn-card">
+            <div class="chat-msg-user">
+              <div class="chat-bubble-user">{{ liveTurn.question }}</div>
+            </div>
+
+            <div class="chat-msg-assistant">
+              <div class="chat-avatar" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M12 3l2.2 5.4L20 10.6l-5.8 2.2L12 18.2l-2.2-5.4L4 10.6l5.8-2.2L12 3Z"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+              <div class="chat-assistant-body">
+                <div v-if="liveTurn.state.phase === 'streaming'" class="alert alert-info" style="margin-bottom: 10px">
+                  {{ stageText }}
+                </div>
+
+                <div v-if="liveTurn.state.retrieval.length > 0" class="retrieval-box">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    style="margin-bottom: 6px; padding-left: 4px"
+                    @click="showRetrieval = !showRetrieval"
+                  >
+                    本次检索（{{ liveTurn.state.retrieval.length }} 条候选）{{ showRetrieval ? '▾' : '▸' }}
+                  </button>
+                  <ul v-if="showRetrieval" style="margin: 0; padding-left: 18px">
+                    <li
+                      v-for="item in liveTurn.state.retrieval"
+                      :key="item.alias + (item.chunkId || item.url || '')"
+                    >
+                      <span>[{{ item.alias }}] {{ item.label }}</span>
+                      <span v-if="item.origin === 'web'" class="badge badge-info" style="margin-left: 6px">
+                        公开网页
+                      </span>
+                      <span v-if="item.graphSupplement" class="badge badge-warn" style="margin-left: 6px">
+                        图谱补充
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div v-if="liveTurn.state.answer" class="qa-answer">{{ liveTurn.state.answer }}</div>
+
+                <div v-if="liveTurn.state.phase === 'cancelled'" class="alert alert-warn" style="margin-top: 10px; margin-bottom: 0">
+                  {{ liveTurn.state.error?.message || '已停止生成' }}
+                </div>
+                <div v-else-if="liveTurn.state.phase === 'failed'" class="alert alert-error" style="margin-top: 10px; margin-bottom: 0">
+                  {{ liveTurn.state.error?.message || '生成失败' }}
+                  <span v-if="liveTurn.state.error?.requestId" class="muted" style="margin-left: 8px">
+                    请求 ID：{{ liveTurn.state.error.requestId }}
+                  </span>
+                </div>
+
+                <CitationList
+                  :citations="liveTurn.state.citations"
+                  :external-sources="liveTurn.state.externalSources"
+                />
+              </div>
+            </div>
+          </article>
+
+          <div v-if="suggestions.length > 0 && activeSession && activeSession.turns.length > 0 && !liveTurn" class="tag-chip-list">
             <button
-              v-if="isStreaming"
+              v-for="item in suggestions"
+              :key="item"
               type="button"
-              class="btn btn-danger-outline"
-              :disabled="stopping"
-              @click="onStop"
+              class="btn btn-sm"
+              :disabled="isStreaming"
+              @click="useSuggestion(item)"
             >
-              {{ stopping ? '正在停止…' : '停止生成' }}
-            </button>
-            <button type="submit" class="btn btn-primary" :disabled="isStreaming">
-              {{ isStreaming ? '生成中…' : '发送提问' }}
+              {{ item }}
             </button>
           </div>
         </div>
-      </form>
+      </div>
+
+      <div class="qa-composer-dock">
+        <form class="qa-composer" @submit.prevent="onAsk">
+          <div v-if="askError" class="alert alert-error" style="margin-bottom: 8px">{{ askError }}</div>
+          <label for="qa-question" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">
+            输入问题
+          </label>
+          <textarea
+            id="qa-question"
+            ref="questionEl"
+            v-model="questionInput"
+            class="qa-composer-input"
+            maxlength="4000"
+            placeholder="向科研资料提问…（Enter 发送，Shift + Enter 换行）"
+            :disabled="isStreaming"
+            @keydown="onComposerKeydown"
+          />
+          <div class="qa-composer-toolbar">
+            <label class="composer-toggle" :class="{ active: webSearch }">
+              <input v-model="webSearch" type="checkbox" :disabled="isStreaming" />
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7" />
+                <path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" stroke="currentColor" stroke-width="1.6" />
+              </svg>
+              <span>补充公开网页检索</span>
+            </label>
+            <div class="form-inline">
+              <button
+                v-if="isStreaming"
+                type="button"
+                class="btn btn-danger-outline btn-sm"
+                :disabled="stopping"
+                @click="onStop"
+              >
+                {{ stopping ? '正在停止…' : '停止生成' }}
+              </button>
+              <button type="submit" class="btn btn-primary" :disabled="isStreaming">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>{{ isStreaming ? '生成中…' : '发送提问' }}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
     </section>
   </div>
 </template>

@@ -1,20 +1,27 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
+import { RouterLink, useRouter } from 'vue-router';
 import { createKB, listKBs, listTags } from '../api/endpoints';
 import { ApiError } from '../api/http';
 import type { KB, Tag } from '../api/types';
 import TagManager from '../components/TagManager.vue';
 import { validName } from '../lib/validate';
 
+const router = useRouter();
 const kbs = ref<KB[]>([]);
 const tags = ref<Tag[]>([]);
 const loading = ref(true);
 const loadError = ref('');
 
+const quickQuestion = ref('');
 const newName = ref('');
 const creating = ref(false);
 const createError = ref('');
+
+function onQuickAsk(): void {
+  const q = quickQuestion.value.trim();
+  void router.push(q ? { path: '/qa', query: { q } } : '/qa');
+}
 
 async function loadAll(): Promise<void> {
   loadError.value = '';
@@ -68,7 +75,32 @@ onMounted(loadAll);
       </div>
       <div class="form-inline">
         <RouterLink class="btn" to="/graph">全部图谱</RouterLink>
-        <RouterLink class="btn btn-primary" to="/qa">进入问答</RouterLink>
+        <RouterLink class="btn btn-primary" to="/qa">进入对话</RouterLink>
+      </div>
+    </div>
+
+    <div class="hero-ask-card">
+      <div class="hero-ask-title">即时学术问答对话</div>
+      <div class="muted">直接输入科研问题并带着文本进入多轮对话工作台，实时检索文献原页依据。</div>
+      <div class="hero-ask-box">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="color: var(--primary); flex-shrink: 0" aria-hidden="true">
+          <path
+            d="M12 3l2.2 5.4L20 10.6l-5.8 2.2L12 18.2l-2.2-5.4L4 10.6l5.8-2.2L12 3Z"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <input
+          v-model="quickQuestion"
+          type="text"
+          class="hero-ask-input"
+          maxlength="500"
+          placeholder="输入问题，按 Enter 进入对话…"
+          aria-label="快速向文献提问"
+          @keydown.enter.prevent="onQuickAsk"
+        />
+        <button type="button" class="btn btn-primary" @click="onQuickAsk">进入对话</button>
       </div>
     </div>
 
@@ -101,8 +133,20 @@ onMounted(loadAll);
           <div v-else class="grid-auto">
             <article v-for="kb in kbs" :key="kb.id" class="kb-card">
               <div class="form-inline" style="justify-content: space-between; margin-bottom: 8px">
-                <RouterLink :to="`/kbs/${kb.id}`" style="font-weight: 700; font-size: 15px">
-                  {{ kb.name }}
+                <RouterLink
+                  :to="`/kbs/${kb.id}`"
+                  class="form-inline"
+                  style="font-weight: 700; font-size: 15px; gap: 6px"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22V5.5Zm16 0A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2V5.5Z"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <span>{{ kb.name }}</span>
                 </RouterLink>
                 <span class="badge" :class="kb.graphEnabled ? 'badge-info' : ''">
                   {{ kb.graphEnabled ? '图谱已启用' : '图谱已关闭' }}
