@@ -22,7 +22,8 @@ import {
 import { ApiError } from '../api/http';
 import type { Doc, FeedbackReason, KB, QAFeedback, QAScope, QASession, RetrievalItem, Tag, UserPreference } from '../api/types';
 import CitationList from '../components/CitationList.vue';
-import { FEEDBACK_REASON_OPTIONS, formatFeedbackBadge } from '../lib/feedback';
+import QAScopeBar from '../components/qa/QAScopeBar.vue';
+import QATurnCard from '../components/qa/QATurnCard.vue';
 import { preferenceKindLabel } from '../lib/preferences';
 import { parseSSE } from '../lib/sse';
 import { formatBeijingTime } from '../lib/time';
@@ -226,7 +227,7 @@ async function onCreateSession(): Promise<void> {
     await refreshSessions();
     await router.push(`/qa/${created.id}`);
   } catch (err) {
-    sidebarError.value = err instanceof ApiError ? err.message : '创建会话失败';
+    sidebarError.value = err instanceof ApiError ? err.message : '新建会话失败';
   } finally {
     creatingSession.value = false;
   }
@@ -346,14 +347,10 @@ function buildScope(): { ok: true; scope: QAScope } | { ok: false; message: stri
   }
 }
 
-function toggleId(list: string[], id: string): string[] {
-  return list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
-}
-
 async function consumeSSEStream(stream: ReadableStream<Uint8Array>): Promise<void> {
   for await (const msg of parseSSE(stream)) {
     if (!liveTurn.value) {
-      break;
+      return;
     }
     liveTurn.value = {
       ...liveTurn.value,
@@ -544,7 +541,7 @@ onBeforeUnmount(() => {
   <div class="qa-layout">
     <aside class="qa-sidebar">
       <div class="form-inline" style="justify-content: space-between">
-        <strong style="font-size: 15px">问答会话</strong>
+        <strong style="font-size: var(--text-heading)">问答会话</strong>
         <button
           type="button"
           class="btn btn-primary btn-sm"
@@ -557,7 +554,7 @@ onBeforeUnmount(() => {
 
       <div v-if="sidebarError" class="alert alert-error" style="margin-bottom: 0">{{ sidebarError }}</div>
 
-      <div v-if="sessions.length === 0" class="muted">暂无历史会话</div>
+      <div v-if="sessions.length === 0" class="empty-state">暂无历史会话</div>
       <div v-else class="qa-session-list">
         <div
           v-for="s in sessions"
@@ -569,26 +566,26 @@ onBeforeUnmount(() => {
             <input v-model="renameText" class="input" maxlength="80" style="margin-bottom: 6px" />
             <div class="form-inline">
               <button type="button" class="btn btn-primary btn-sm" @click="onSaveRename(s.id)">保存</button>
-              <button type="button" class="btn btn-sm" @click="renamingId = null">取消</button>
+              <button type="button" class="btn btn-ghost btn-sm" @click="renamingId = null">取消</button>
             </div>
           </template>
           <template v-else-if="deletingId === s.id">
             <div class="muted" style="margin-bottom: 6px">确认删除此会话？</div>
             <div class="form-inline">
               <button type="button" class="btn btn-danger btn-sm" @click="onConfirmDelete(s.id)">确认</button>
-              <button type="button" class="btn btn-sm" @click="deletingId = null">取消</button>
+              <button type="button" class="btn btn-ghost btn-sm" @click="deletingId = null">取消</button>
             </div>
           </template>
           <template v-else>
             <RouterLink class="qa-session-title" :to="`/qa/${s.id}`">{{ s.title }}</RouterLink>
-            <div class="muted" style="font-size: 11px; margin-bottom: 6px">
-              {{ formatBeijingTime(s.updatedAt) }}
-            </div>
-            <div class="form-inline">
-              <button type="button" class="btn btn-sm" @click="startRename(s)">重命名</button>
-              <button type="button" class="btn btn-danger-outline btn-sm" @click="deletingId = s.id">
-                删除
-              </button>
+            <div class="form-inline" style="justify-content: space-between; gap: 6px">
+              <span class="muted">{{ formatBeijingTime(s.updatedAt) }}</span>
+              <div class="form-inline" style="gap: 2px">
+                <button type="button" class="btn btn-ghost btn-sm" @click="startRename(s)">重命名</button>
+                <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" @click="deletingId = s.id">
+                  删除
+                </button>
+              </div>
             </div>
           </template>
         </div>
@@ -633,204 +630,40 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="card" style="margin-bottom: 0">
-        <div class="form-inline" style="justify-content: space-between; margin-bottom: 10px">
-          <strong>检索范围</strong>
-          <div class="form-inline">
-            <label class="form-inline" style="cursor: pointer">
-              <input v-model="scopeType" type="radio" value="all" />
-              <span>全部资料</span>
-            </label>
-            <label class="form-inline" style="cursor: pointer">
-              <input v-model="scopeType" type="radio" value="kb" />
-              <span>指定知识库</span>
-            </label>
-            <label class="form-inline" style="cursor: pointer">
-              <input v-model="scopeType" type="radio" value="tags" />
-              <span>指定标签</span>
-            </label>
-            <label class="form-inline" style="cursor: pointer">
-              <input v-model="scopeType" type="radio" value="documents" />
-              <span>指定资料</span>
-            </label>
-          </div>
-        </div>
-
-        <div v-if="scopeType === 'kb'">
-          <select v-model="selectedKbId" class="select" style="max-width: 360px">
-            <option value="">请选择知识库</option>
-            <option v-for="kb in kbs" :key="kb.id" :value="kb.id">
-              {{ kb.name }}（已完成 {{ kb.readyCount }}/{{ kb.documentCount }} 篇）
-            </option>
-          </select>
-        </div>
-
-        <div v-else-if="scopeType === 'tags'">
-          <div v-if="tags.length === 0" class="muted">暂无标签</div>
-          <div v-else class="tag-chip-list">
-            <label
-              v-for="t in tags"
-              :key="t.id"
-              class="checkbox-chip"
-              :class="{ active: selectedTagIds.includes(t.id) }"
-            >
-              <input
-                type="checkbox"
-                :checked="selectedTagIds.includes(t.id)"
-                @change="selectedTagIds = toggleId(selectedTagIds, t.id)"
-              />
-              <span>{{ t.name }}</span>
-            </label>
-          </div>
-        </div>
-
-        <div v-else-if="scopeType === 'documents'">
-          <div v-if="readyDocs.length === 0" class="muted">暂无已完成的资料</div>
-          <div v-else class="tag-chip-list">
-            <label
-              v-for="d in readyDocs"
-              :key="d.id"
-              class="checkbox-chip"
-              :class="{ active: selectedDocIds.includes(d.id) }"
-            >
-              <input
-                type="checkbox"
-                :checked="selectedDocIds.includes(d.id)"
-                @change="selectedDocIds = toggleId(selectedDocIds, d.id)"
-              />
-              <span>{{ d.title }}</span>
-            </label>
-          </div>
-        </div>
-      </div>
+      <QAScopeBar
+        v-model:scope-type="scopeType"
+        v-model:selected-kb-id="selectedKbId"
+        v-model:selected-tag-ids="selectedTagIds"
+        v-model:selected-doc-ids="selectedDocIds"
+        :kbs="kbs"
+        :tags="tags"
+        :ready-docs="readyDocs"
+      />
 
       <div v-if="sessionError" class="alert alert-error" style="margin-bottom: 0">{{ sessionError }}</div>
 
       <template v-if="activeSession">
         <div
           v-if="activeSession.turns.length === 0 && !liveTurn"
-          class="card muted"
-          style="margin-bottom: 0"
+          class="empty-state"
         >
           当前会话「{{ activeSession.title }}」暂无问答记录，请在下方输入问题。
         </div>
 
-        <article v-for="turn in activeSession.turns" :key="turn.id" class="qa-turn-card">
-          <div class="qa-question">{{ turn.question }}</div>
-
-          <div v-if="retrievalHistory[turn.id]?.length" class="retrieval-box">
-            <button
-              type="button"
-              class="btn btn-sm"
-              style="margin-bottom: 6px"
-              @click="showRetrieval = !showRetrieval"
-            >
-              本次检索（{{ retrievalHistory[turn.id]?.length }} 条候选）{{ showRetrieval ? '▾' : '▸' }}
-            </button>
-            <ul v-if="showRetrieval" style="margin: 0; padding-left: 18px">
-              <li
-                v-for="item in retrievalHistory[turn.id]"
-                :key="item.alias + (item.chunkId || item.url || '')"
-              >
-                <span>[{{ item.alias }}] {{ item.label }}</span>
-                <span v-if="item.origin === 'web'" class="badge badge-info" style="margin-left: 6px">
-                  公开网页
-                </span>
-                <span v-if="item.graphSupplement" class="badge badge-warn" style="margin-left: 6px">
-                  图谱补充
-                </span>
-              </li>
-            </ul>
-          </div>
-
-          <div class="qa-answer">{{ turn.answer }}</div>
-
-          <div class="form-inline muted" style="margin-top: 8px; font-size: 12px">
-            <span>{{ formatBeijingTime(turn.createdAt) }}</span>
-            <span v-if="turn.answerKind === 'refused'" class="badge badge-warn">未找到依据</span>
-            <span v-if="turn.answerKind === 'faq'" class="badge badge-info">来自 FAQ</span>
-            <span v-if="turn.answerKind === 'web'" class="badge badge-info">公开网页补充</span>
-            <span v-if="turn.answerKind === 'smalltalk'" class="badge">寒暄</span>
-            <span v-if="turn.webSearch" class="badge">已开启网页检索</span>
-            <span v-if="turn.rewritten" class="badge badge-info">已改写查询</span>
-            <span v-if="turn.reranked" class="badge badge-info">已重排</span>
-          </div>
-
-          <CitationList :citations="turn.citations" :external-sources="turn.externalSources" />
-
-          <div class="feedback-bar" style="margin-top: 10px">
-            <div class="form-inline" style="flex-wrap: wrap; gap: 8px; align-items: center">
-              <button
-                type="button"
-                class="btn btn-sm"
-                :class="{ 'btn-primary': turn.feedback?.rating === 'up' }"
-                :disabled="feedbackSavingTurnId === turn.id"
-                :data-testid="`feedback-up-${turn.id}`"
-                @click="onUpvoteTurn(turn.id)"
-              >
-                点赞
-              </button>
-              <button
-                type="button"
-                class="btn btn-sm"
-                :class="{ 'btn-danger': turn.feedback?.rating === 'down' }"
-                :disabled="feedbackSavingTurnId === turn.id"
-                :data-testid="`feedback-down-${turn.id}`"
-                @click="onToggleDownPicker(turn.id)"
-              >
-                点踩
-              </button>
-              <span
-                v-if="turn.feedback"
-                class="badge"
-                :class="turn.feedback.rating === 'up' ? 'badge-info' : 'badge-warn'"
-                :data-testid="`feedback-badge-${turn.id}`"
-              >
-                {{ formatFeedbackBadge(turn.feedback) }}
-              </span>
-            </div>
-
-            <div
-              v-if="downEditingTurnId === turn.id"
-              class="form-inline"
-              style="flex-wrap: wrap; gap: 6px; margin-top: 8px"
-              :data-testid="`feedback-reasons-${turn.id}`"
-            >
-              <button
-                v-for="opt in FEEDBACK_REASON_OPTIONS"
-                :key="opt.value"
-                type="button"
-                class="btn btn-sm"
-                :class="{ 'btn-primary': turn.feedback?.rating === 'down' && turn.feedback?.reason === opt.value }"
-                :disabled="feedbackSavingTurnId === turn.id"
-                :data-testid="`feedback-reason-${turn.id}-${opt.value}`"
-                @click="onDownvoteTurn(turn.id, opt.value)"
-              >
-                {{ opt.label }}
-              </button>
-              <button
-                type="button"
-                class="btn btn-sm"
-                :disabled="feedbackSavingTurnId === turn.id"
-                :data-testid="`feedback-reason-${turn.id}-none`"
-                @click="onDownvoteTurn(turn.id, '')"
-              >
-                仅点踩提交
-              </button>
-              <button
-                type="button"
-                class="btn btn-sm"
-                @click="downEditingTurnId = null"
-              >
-                取消
-              </button>
-            </div>
-
-            <div v-if="feedbackError && feedbackErrorTurnId === turn.id" class="alert alert-error" style="margin-top: 8px">
-              {{ feedbackError }}
-            </div>
-          </div>
-        </article>
+        <QATurnCard
+          v-for="turn in activeSession.turns"
+          :key="turn.id"
+          v-model:show-retrieval="showRetrieval"
+          :turn="turn"
+          :retrieval-items="retrievalHistory[turn.id]"
+          :saving-feedback="feedbackSavingTurnId === turn.id"
+          :down-editing="downEditingTurnId === turn.id"
+          :feedback-error="feedbackErrorTurnId === turn.id ? feedbackError : ''"
+          @upvote="onUpvoteTurn"
+          @toggle-down="onToggleDownPicker"
+          @downvote="onDownvoteTurn"
+          @cancel-down="downEditingTurnId = null"
+        />
       </template>
 
       <article v-if="liveTurn" class="qa-turn-card">
@@ -843,8 +676,8 @@ onBeforeUnmount(() => {
         <div v-if="liveTurn.state.retrieval.length > 0" class="retrieval-box">
           <button
             type="button"
-            class="btn btn-sm"
-            style="margin-bottom: 6px"
+            class="btn btn-ghost btn-sm"
+            style="margin-bottom: 6px; padding-left: 4px"
             @click="showRetrieval = !showRetrieval"
           >
             本次检索（{{ liveTurn.state.retrieval.length }} 条候选）{{ showRetrieval ? '▾' : '▸' }}

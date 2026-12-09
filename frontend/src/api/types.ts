@@ -281,7 +281,7 @@ export interface QAFeedback {
   updatedAt: string;
 }
 
-interface QATurn {
+export interface QATurn {
   id: string;
   question: string;
   answer: string;
