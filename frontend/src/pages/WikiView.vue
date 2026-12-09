@@ -289,7 +289,7 @@ async function onRestoreVersion(versionId: string): Promise<void> {
     <div class="page-head">
       <div>
         <h1 class="page-title">知识库 Wiki</h1>
-        <p class="muted">基于已就绪资料综合主题条目，支持互链跳转、冲突保护编辑与不可变版本恢复。</p>
+        <p class="page-subtitle">基于已就绪资料综合主题条目，支持互链跳转、冲突保护编辑与不可变版本恢复。</p>
       </div>
       <div class="form-inline">
         <button id="wiki-generate-btn" type="button" class="btn btn-primary" :disabled="generating" @click="onStartGeneration">
@@ -306,37 +306,40 @@ async function onRestoreVersion(versionId: string): Promise<void> {
     <div v-else-if="loadError" class="alert alert-error">{{ loadError }}</div>
 
     <div v-else-if="pages.length === 0" class="card">
-      <p class="muted">当前知识库尚未生成 Wiki 页面。请确认库内存在状态为「已完成」的资料后点击右上角「生成 Wiki」。</p>
+      <div class="empty-state">当前知识库尚未生成 Wiki 页面。请确认库内存在状态为「已完成」的资料后点击右上角「生成 Wiki」。</div>
     </div>
 
-    <div v-else class="grid-2" style="grid-template-columns: minmax(220px, 280px) 1fr; align-items: start">
-      <aside class="card">
+    <div v-else class="split-sidebar-layout">
+      <aside class="card" style="margin-bottom: 0">
         <h2 class="card-title">主题目录（{{ pages.length }}）</h2>
-        <div style="display: flex; flex-direction: column; gap: 6px">
+        <div class="qa-session-list">
           <button
             v-for="p in pages"
             :key="p.id"
             type="button"
-            class="btn btn-sm"
-            :class="{ 'btn-primary': p.id === activePageId }"
-            style="justify-content: space-between; text-align: left"
+            class="qa-session-item list-item-btn list-item-row"
+            :class="{ active: p.id === activePageId }"
             @click="selectPage(p.id)"
           >
-            <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ p.title }}</span>
+            <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500">{{ p.title }}</span>
             <span class="badge">v{{ p.versionNo }}</span>
           </button>
         </div>
       </aside>
 
-      <section v-if="activePage" class="card">
+      <section v-if="activePage" class="card" style="margin-bottom: 0">
         <div class="page-head" style="margin-bottom: 12px">
           <div>
             <h2 class="card-title" style="margin-bottom: 4px">{{ activePage.title }}</h2>
-            <span class="muted">当前版本 v{{ activePage.versionNo }} · 更新于 {{ formatBeijingTime(activePage.updatedAt) }}</span>
+            <div class="meta-row">
+              <span>当前版本 v{{ activePage.versionNo }}</span>
+              <span>·</span>
+              <span>更新于 {{ formatBeijingTime(activePage.updatedAt) }}</span>
+            </div>
           </div>
           <div class="form-inline">
             <button v-if="!editing" type="button" class="btn btn-sm" @click="startEdit">编辑此页</button>
-            <button type="button" class="btn btn-sm" @click="toggleHistory">
+            <button type="button" class="btn btn-sm btn-ghost" @click="toggleHistory">
               {{ showHistory ? '收起历史' : '版本历史' }}
             </button>
           </div>
@@ -367,12 +370,12 @@ async function onRestoreVersion(versionId: string): Promise<void> {
           </div>
           <div class="form-row">
             <span class="muted">保留出处切块（至少选择 1 条）：</span>
-            <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px">
+            <div class="tag-chip-list" style="margin-top: 6px">
               <label
                 v-for="src in activePage.sources"
                 :key="src.chunkId"
-                class="badge"
-                style="cursor: pointer; display: inline-flex; align-items: center; gap: 4px"
+                class="checkbox-chip"
+                :class="{ active: selectedChunkIds.includes(src.chunkId) }"
               >
                 <input
                   type="checkbox"
@@ -387,18 +390,18 @@ async function onRestoreVersion(versionId: string): Promise<void> {
             <button type="submit" class="btn btn-primary" :disabled="savingEdit">
               {{ savingEdit ? '保存中…' : '保存新版本' }}
             </button>
-            <button type="button" class="btn" :disabled="savingEdit" @click="editing = false">取消</button>
+            <button type="button" class="btn btn-ghost" :disabled="savingEdit" @click="editing = false">取消</button>
           </div>
         </form>
 
         <template v-else>
-          <div style="white-space: pre-wrap; line-height: 1.7; margin-bottom: 16px">
+          <div class="wiki-body">
             <template v-for="(seg, idx) in bodySegments" :key="idx">
               <template v-if="seg.kind === 'text'">{{ seg.text }}</template>
               <button
                 v-else
                 type="button"
-                class="badge"
+                class="badge badge-info"
                 style="cursor: pointer; vertical-align: baseline; margin: 0 2px"
                 @click="jumpToPageByTarget(seg.target)"
               >
@@ -443,7 +446,7 @@ async function onRestoreVersion(versionId: string): Promise<void> {
               <RouterLink
                 v-for="(src, idx) in activePage.sources"
                 :key="src.chunkId"
-                class="badge"
+                class="badge badge-info"
                 :to="{ path: `/documents/${src.documentId}/reading`, query: { page: String(Math.max(1, src.pageStart)) } }"
               >
                 [c{{ idx + 1 }}] {{ src.titleSnapshot || '原资料' }} · 第 {{ src.pageStart }} 页
@@ -455,17 +458,17 @@ async function onRestoreVersion(versionId: string): Promise<void> {
         <div v-if="showHistory" style="margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border)">
           <h3 class="card-title">版本历史</h3>
           <div v-if="versionsLoading" class="muted">正在加载版本历史…</div>
-          <div v-else style="display: flex; flex-direction: column; gap: 8px">
+          <div v-else class="panel-stack">
             <div
               v-for="v in versions"
               :key="v.id"
-              class="form-inline"
-              style="justify-content: space-between; padding: 8px; border: 1px solid var(--border); border-radius: 6px"
+              class="chunk-card form-inline"
+              style="justify-content: space-between"
             >
-              <div>
+              <div class="meta-row">
                 <strong>v{{ v.versionNo }}</strong>
-                <span class="badge" style="margin-left: 6px">{{ wikiVersionOriginLabel(v.origin) }}</span>
-                <span class="muted" style="margin-left: 8px">{{ formatBeijingTime(v.createdAt) }}</span>
+                <span class="badge">{{ wikiVersionOriginLabel(v.origin) }}</span>
+                <span>{{ formatBeijingTime(v.createdAt) }}</span>
               </div>
               <button
                 v-if="v.id !== activePage.currentVersionId"

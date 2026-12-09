@@ -62,7 +62,10 @@ onMounted(loadAll);
 <template>
   <div>
     <div class="page-head">
-      <h1 class="page-title">我的知识库</h1>
+      <div>
+        <h1 class="page-title">我的知识库</h1>
+        <p class="page-subtitle">集中管理文献资料、标签体系与知识图谱。</p>
+      </div>
       <div class="form-inline">
         <RouterLink class="btn" to="/graph">全部图谱</RouterLink>
         <RouterLink class="btn btn-primary" to="/qa">进入问答</RouterLink>
@@ -71,9 +74,9 @@ onMounted(loadAll);
 
     <div v-if="loadError" class="alert alert-error">{{ loadError }}</div>
 
-    <div class="grid-2">
-      <div>
-        <section class="card">
+    <div class="grid-2 kb-home-grid">
+      <div class="panel-stack">
+        <section class="card" style="margin-bottom: 0">
           <h2 class="card-title">新建知识库</h2>
           <div v-if="createError" class="alert alert-error">{{ createError }}</div>
           <form class="form-inline" @submit.prevent="onCreateKB">
@@ -91,16 +94,12 @@ onMounted(loadAll);
           </form>
         </section>
 
-        <section class="card">
+        <section class="card" style="margin-bottom: 0">
           <h2 class="card-title">知识库列表</h2>
           <div v-if="loading" class="muted">正在加载…</div>
-          <div v-else-if="kbs.length === 0" class="muted">还没有知识库，请先创建一个。</div>
+          <div v-else-if="kbs.length === 0" class="empty-state">还没有知识库，请先创建一个。</div>
           <div v-else class="grid-auto">
-            <article
-              v-for="kb in kbs"
-              :key="kb.id"
-              style="border: 1px solid var(--border); border-radius: 6px; padding: 14px"
-            >
+            <article v-for="kb in kbs" :key="kb.id" class="kb-card">
               <div class="form-inline" style="justify-content: space-between; margin-bottom: 8px">
                 <RouterLink :to="`/kbs/${kb.id}`" style="font-weight: 700; font-size: 15px">
                   {{ kb.name }}
@@ -109,8 +108,10 @@ onMounted(loadAll);
                   {{ kb.graphEnabled ? '图谱已启用' : '图谱已关闭' }}
                 </span>
               </div>
-              <div class="muted" style="margin-bottom: 12px">
-                共 {{ kb.documentCount }} 篇资料 · 已完成 {{ kb.readyCount }} 篇
+              <div class="meta-row" style="margin-bottom: 12px">
+                <span>共 {{ kb.documentCount }} 篇资料</span>
+                <span>·</span>
+                <span>已完成 {{ kb.readyCount }} 篇</span>
               </div>
               <div class="form-inline">
                 <RouterLink class="btn btn-sm btn-primary" :to="`/kbs/${kb.id}`">打开</RouterLink>

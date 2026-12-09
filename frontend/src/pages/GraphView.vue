@@ -475,35 +475,38 @@ onBeforeUnmount(stopPoll);
       </section>
 
       <div v-if="view.truncated" class="alert alert-warn">节点过多，已按连接数截断</div>
-      <div v-if="view.nodes.length === 0" class="card muted">还没有可显示的节点</div>
+      <div v-if="view.nodes.length === 0" class="card">
+        <div class="empty-state">还没有可显示的节点</div>
+      </div>
       <div v-else class="grid-2">
         <section class="card">
           <h2 class="card-title">节点</h2>
-          <div style="display: flex; flex-direction: column; gap: 8px">
+          <div class="qa-session-list">
             <button
               v-for="node in view.nodes"
               :key="node.id"
               type="button"
-              class="btn"
-              style="justify-content: space-between"
+              class="qa-session-item list-item-btn list-item-row"
+              :class="{ active: selectedId === node.id }"
               @click="selectNode(node)"
             >
-              <span>{{ node.name }}</span>
+              <span style="font-weight: 500">{{ node.name }}</span>
               <span class="badge">{{ entityLabel(node.type) }}</span>
             </button>
           </div>
-          <h2 class="card-title" style="margin-top: 16px">关系</h2>
-          <p v-if="view.edges.length === 0" class="muted">没有关系</p>
-          <div v-else style="display: flex; flex-direction: column; gap: 8px">
+          <h2 class="card-title" style="margin-top: 18px">关系</h2>
+          <div v-if="view.edges.length === 0" class="empty-state">没有关系</div>
+          <div v-else class="qa-session-list">
             <button
               v-for="edge in view.edges"
               :key="edge.id"
               type="button"
-              class="btn"
+              class="qa-session-item list-item-btn list-item-row"
+              :class="{ active: selectedId === edge.id }"
               @click="selectEdge(edge)"
             >
-              {{ nodeName(edge.source) }} {{ relationLabel(edge.type) }} {{ nodeName(edge.target) }}
-              <span v-if="edge.suspended" class="badge">已挂起</span>
+              <span>{{ nodeName(edge.source) }} · {{ relationLabel(edge.type) }} · {{ nodeName(edge.target) }}</span>
+              <span v-if="edge.suspended" class="badge badge-warn">已挂起</span>
             </button>
           </div>
         </section>
@@ -514,11 +517,11 @@ onBeforeUnmount(stopPoll);
           <div v-else-if="detailError" class="alert alert-error">{{ detailError }}</div>
           <template v-else-if="nodeDetail">
             <h3>{{ nodeDetail.name }}</h3>
-            <p><span class="badge">{{ entityLabel(nodeDetail.type) }}</span></p>
+            <p><span class="badge badge-info">{{ entityLabel(nodeDetail.type) }}</span></p>
             <p v-if="nodeDetail.documentId">
               <RouterLink :to="`/documents/${nodeDetail.documentId}`">打开资料</RouterLink>
             </p>
-            <p v-if="nodeDetail.sources.length === 0" class="muted">没有来源页</p>
+            <div v-if="nodeDetail.sources.length === 0" class="empty-state">没有来源页</div>
             <ul v-else>
               <li
                 v-for="(source, index) in nodeDetail.sources"
@@ -537,31 +540,33 @@ onBeforeUnmount(stopPoll);
             </ul>
           </template>
           <template v-else-if="edgeDetail">
-            <p><span class="badge">{{ relationLabel(edgeDetail.type) }}</span></p>
+            <p><span class="badge badge-info">{{ relationLabel(edgeDetail.type) }}</span></p>
             <p>{{ nodeName(edgeDetail.source) }} 到 {{ nodeName(edgeDetail.target) }}</p>
-            <p v-if="edgeDetail.evidence.length === 0" class="muted">没有证据</p>
-            <div
-              v-for="(item, index) in edgeDetail.evidence"
-              :key="`${item.chunkId}-${index}`"
-              style="margin-bottom: 12px"
-            >
-              <p>{{ item.sentence }}</p>
-              <div class="form-inline" style="gap: 8px">
-                <button type="button" class="btn btn-sm" @click="openChunk(item.documentId, item.chunkId)">
-                  查看第 {{ item.pageStart }} 页切块
-                </button>
-                <RouterLink
-                  class="btn btn-sm"
-                  :to="`/documents/${item.documentId}/reading?page=${item.pageStart}`"
-                >
-                  对照阅读
-                </RouterLink>
+            <div v-if="edgeDetail.evidence.length === 0" class="empty-state">没有证据</div>
+            <div v-else class="panel-stack">
+              <div
+                v-for="(item, index) in edgeDetail.evidence"
+                :key="`${item.chunkId}-${index}`"
+                class="chunk-card"
+              >
+                <p style="margin-top: 0">{{ item.sentence }}</p>
+                <div class="form-inline" style="gap: 8px">
+                  <button type="button" class="btn btn-sm" @click="openChunk(item.documentId, item.chunkId)">
+                    查看第 {{ item.pageStart }} 页切块
+                  </button>
+                  <RouterLink
+                    class="btn btn-sm"
+                    :to="`/documents/${item.documentId}/reading?page=${item.pageStart}`"
+                  >
+                    对照阅读
+                  </RouterLink>
+                </div>
               </div>
             </div>
             <div v-if="chunkError" class="alert alert-error">{{ chunkError }}</div>
             <div v-if="chunkDetail" class="citation-detail">{{ chunkDetail.text }}</div>
           </template>
-          <p v-else class="muted">选择一个节点或一条关系</p>
+          <div v-else class="empty-state">选择一个节点或一条关系查看详情与证据</div>
         </section>
       </div>
     </template>

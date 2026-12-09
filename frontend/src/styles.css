@@ -274,6 +274,83 @@ textarea {
   gap: 18px;
 }
 
+.kb-home-grid {
+  grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr);
+  align-items: start;
+}
+
+.split-sidebar-layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.kb-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  background: var(--surface);
+  transition:
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+
+.kb-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.list-item-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.list-item-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.research-step-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.wiki-body {
+  white-space: pre-wrap;
+  line-height: 1.75;
+  max-width: 68ch;
+  margin-bottom: 16px;
+}
+
+.storage-meter {
+  margin-top: 6px;
+  height: 6px;
+  width: 100%;
+  max-width: 240px;
+  background: var(--surface-subtle);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.storage-meter-fill {
+  height: 100%;
+  background: var(--primary);
+  border-radius: 999px;
+  transition: width var(--dur) var(--ease-out);
+}
+
 .grid-auto {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
@@ -936,6 +1013,8 @@ tbody tr:hover {
 
 @media (max-width: 960px) {
   .grid-2,
+  .kb-home-grid,
+  .split-sidebar-layout,
   .qa-layout,
   .reading-layout {
     grid-template-columns: 1fr;

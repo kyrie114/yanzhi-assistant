@@ -214,37 +214,36 @@ onUnmounted(() => {
     <div class="page-head">
       <div>
         <h1 class="page-title">深度查阅</h1>
-        <p class="muted">围绕多份资料执行多步检索、阅读与图谱/Wiki 查证，步骤实时可见且支持随时停止。</p>
+        <p class="page-subtitle">围绕多份资料执行多步检索、阅读与图谱/Wiki 查证，步骤实时可见且支持随时停止。</p>
       </div>
     </div>
 
-    <div class="grid-2" style="grid-template-columns: minmax(230px, 280px) 1fr; align-items: start">
-      <aside class="card">
+    <div class="split-sidebar-layout">
+      <aside class="card" style="margin-bottom: 0">
         <h2 class="card-title">历史查阅（{{ history.length }}）</h2>
         <div v-if="loadingInit" class="muted">正在加载…</div>
-        <div v-else-if="history.length === 0" class="muted">暂无历史查阅记录。</div>
-        <div v-else style="display: flex; flex-direction: column; gap: 8px">
+        <div v-else-if="history.length === 0" class="empty-state">暂无历史查阅记录</div>
+        <div v-else class="qa-session-list">
           <button
             v-for="item in history"
             :key="item.id"
             type="button"
-            class="btn btn-sm"
-            :class="{ 'btn-primary': activeTask?.id === item.id }"
-            style="flex-direction: column; align-items: flex-start; gap: 4px; text-align: left"
+            class="qa-session-item list-item-btn"
+            :class="{ active: activeTask?.id === item.id }"
             @click="onSelectTask(item.id)"
           >
-            <span style="max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-              {{ item.question }}
-            </span>
-            <span class="muted" style="font-size: 12px">
-              {{ researchStatusLabel(item.status) }} · {{ formatBeijingTime(item.createdAt) }}
+            <span class="qa-session-title">{{ item.question }}</span>
+            <span class="meta-row">
+              <span>{{ researchStatusLabel(item.status) }}</span>
+              <span>·</span>
+              <span>{{ formatBeijingTime(item.createdAt) }}</span>
             </span>
           </button>
         </div>
       </aside>
 
-      <div style="display: flex; flex-direction: column; gap: 16px">
-        <section class="card">
+      <div class="panel-stack">
+        <section class="card" style="margin-bottom: 0">
           <h2 class="card-title">发起深度查阅</h2>
           <div v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</div>
 
@@ -252,7 +251,7 @@ onUnmounted(() => {
             <div class="form-row">
               <label for="research-scope">资料范围</label>
               <div class="form-inline" style="flex-wrap: wrap; gap: 8px">
-                <select id="research-scope" v-model="scopeMode" class="input" style="max-width: 180px">
+                <select id="research-scope" v-model="scopeMode" class="select" style="max-width: 180px">
                   <option value="all">全部知识库</option>
                   <option value="kb">指定知识库</option>
                   <option value="tags">按标签筛选</option>
@@ -261,18 +260,18 @@ onUnmounted(() => {
                   v-if="scopeMode === 'kb'"
                   v-model="selectedKbId"
                   aria-label="选择知识库"
-                  class="input"
+                  class="select"
                   style="max-width: 260px"
                 >
                   <option v-for="kb in kbs" :key="kb.id" :value="kb.id">{{ kb.name }}</option>
                 </select>
               </div>
-              <div v-if="scopeMode === 'tags'" class="form-inline" style="flex-wrap: wrap; gap: 6px; margin-top: 8px">
+              <div v-if="scopeMode === 'tags'" class="tag-chip-list" style="margin-top: 8px">
                 <label
                   v-for="tag in tags"
                   :key="tag.id"
-                  class="badge"
-                  style="cursor: pointer; display: inline-flex; align-items: center; gap: 4px"
+                  class="checkbox-chip"
+                  :class="{ active: selectedTagIds.includes(tag.id) }"
                 >
                   <input
                     type="checkbox"
@@ -281,7 +280,7 @@ onUnmounted(() => {
                   />
                   <span>{{ tag.name }}</span>
                 </label>
-                <span v-if="tags.length === 0" class="muted">暂无可用标签。</span>
+                <span v-if="tags.length === 0" class="muted">暂无可用标签</span>
               </div>
             </div>
 
@@ -321,13 +320,15 @@ onUnmounted(() => {
           </form>
         </section>
 
-        <section v-if="activeTask" class="card">
+        <section v-if="activeTask" class="card" style="margin-bottom: 0">
           <div class="page-head" style="margin-bottom: 12px">
             <div>
               <h2 class="card-title" style="margin-bottom: 4px">{{ activeTask.question }}</h2>
-              <span class="muted">
-                步数上限 {{ activeTask.stepLimit }} 步 · 已记录 {{ activeTask.steps.length }} 步
-              </span>
+              <div class="meta-row">
+                <span>步数上限 {{ activeTask.stepLimit }} 步</span>
+                <span>·</span>
+                <span>已记录 {{ activeTask.steps.length }} 步</span>
+              </div>
             </div>
             <span :class="['badge', researchStatusBadgeClass(activeTask.status)]">
               {{ researchStatusLabel(activeTask.status) }}
@@ -338,12 +339,12 @@ onUnmounted(() => {
             第 {{ activeTask.failedStep }} 步执行失败，已完成的前置步骤保留如下。如需重查请发起新任务。
           </div>
 
-          <div v-if="activeTask.steps.length === 0" class="muted">等待执行首个查阅步骤…</div>
-          <div v-else style="display: flex; flex-direction: column; gap: 10px">
+          <div v-if="activeTask.steps.length === 0" class="empty-state">等待执行首个查阅步骤…</div>
+          <div v-else class="panel-stack">
             <div
               v-for="step in activeTask.steps"
               :key="step.id"
-              style="padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px"
+              class="research-step-card"
             >
               <div class="form-inline" style="justify-content: space-between; margin-bottom: 6px">
                 <div>
@@ -360,7 +361,7 @@ onUnmounted(() => {
                 <template v-for="(ref, idx) in step.resultRefs" :key="`${step.id}-${idx}`">
                   <RouterLink
                     v-if="ref.documentId"
-                    class="badge"
+                    class="badge badge-info"
                     :to="{ path: `/documents/${ref.documentId}/reading`, query: { page: String(Math.max(1, ref.pageStart || 1)) } }"
                   >
                     {{ ref.alias ? `[${ref.alias}] ` : '' }}{{ ref.title }}{{ ref.pageStart > 0 ? ` · 第 ${ref.pageStart} 页` : '' }}
@@ -373,7 +374,7 @@ onUnmounted(() => {
 
           <div v-if="activeTask.answer" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border)">
             <h3 class="card-title">最终整理回答</h3>
-            <div style="white-space: pre-wrap; line-height: 1.7">{{ activeTask.answer }}</div>
+            <div class="qa-answer">{{ activeTask.answer }}</div>
             <CitationList v-if="activeCitations.length > 0" :citations="activeCitations" />
           </div>
         </section>
