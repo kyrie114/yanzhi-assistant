@@ -26,25 +26,12 @@ import type {
   GraphView,
   KB,
 } from '../api/types';
-
-const ENTITY_LABELS: Record<string, string> = {
-  paper: '文献',
-  author: '作者',
-  method: '方法',
-  dataset: '数据集',
-  metric: '指标',
-  problem: '研究问题',
-};
-
-const RELATION_LABELS: Record<string, string> = {
-  author_of: '作者属于文献',
-  proposes: '文献提出方法',
-  uses_dataset: '使用数据集',
-  reports_metric: '报告指标',
-  addresses: '针对研究问题',
-  compares_with: '对比',
-  cites: '文献引用文献',
-};
+import GraphCanvas from '../components/graph/GraphCanvas.vue';
+import {
+  filterGraph,
+  getEntityMeta,
+  getRelationLabel,
+} from '../lib/graphLayout';
 
 const route = useRoute();
 
@@ -56,6 +43,10 @@ const doc = ref<Doc | null>(null);
 const view = ref<GraphView | null>(null);
 const extraction = ref<GraphExtraction | null>(null);
 const unresolved = ref<string[]>([]);
+
+const viewMode = ref<'canvas' | 'list'>('canvas');
+const searchQuery = ref('');
+const hiddenTypes = ref<string[]>([]);
 
 const selectedId = ref('');
 const detailLoading = ref(false);
@@ -90,6 +81,40 @@ const canRetry = computed(() => {
   return current !== null && current.graphStatus === '失败' && current.manualRetryCount < 3;
 });
 
+const typeCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = {};
+  for (const n of view.value?.nodes ?? []) {
+    counts[n.type] = (counts[n.type] ?? 0) + 1;
+  }
+  return counts;
+});
+
+const filteredGraph = computed(() => {
+  const rawNodes = view.value?.nodes ?? [];
+  const rawEdges = view.value?.edges ?? [];
+  return filterGraph(rawNodes, rawEdges, {
+    query: searchQuery.value,
+    hiddenTypes: hiddenTypes.value,
+  });
+});
+
+const connectedRelations = computed(() => {
+  const activeNodeId = nodeDetail.value?.id;
+  if (!activeNodeId) {
+    return [];
+  }
+  const allEdges = view.value?.edges ?? [];
+  const out: Array<{ edge: GraphEdge; otherNode: GraphNode | null; direction: 'out' | 'in' }> = [];
+  for (const edge of allEdges) {
+    if (edge.source === activeNodeId) {
+      out.push({ edge, otherNode: findNodeById(edge.target), direction: 'out' });
+    } else if (edge.target === activeNodeId) {
+      out.push({ edge, otherNode: findNodeById(edge.source), direction: 'in' });
+    }
+  }
+  return out;
+});
+
 function param(value: unknown): string {
   if (typeof value === 'string') {
     return value;
@@ -117,11 +142,11 @@ function readTagIds(value: unknown): string[] {
 }
 
 function entityLabel(code: string): string {
-  return ENTITY_LABELS[code] ?? code;
+  return getEntityMeta(code).label;
 }
 
 function relationLabel(code: string): string {
-  return RELATION_LABELS[code] ?? code;
+  return getRelationLabel(code, false);
 }
 
 function isActive(status: string | null | undefined): boolean {
@@ -132,14 +157,26 @@ function isUnmountedRouteError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404 && err.code === 'HTTP_404';
 }
 
-function nodeName(id: string): string {
+function findNodeById(id: string): GraphNode | null {
   const nodes = view.value?.nodes ?? [];
   for (const node of nodes) {
     if (node.id === id) {
-      return node.name;
+      return node;
     }
   }
-  return id;
+  return null;
+}
+
+function nodeName(id: string): string {
+  return findNodeById(id)?.name ?? id;
+}
+
+function toggleTypeFilter(type: string): void {
+  if (hiddenTypes.value.includes(type)) {
+    hiddenTypes.value = hiddenTypes.value.filter((item) => item !== type);
+  } else {
+    hiddenTypes.value = [...hiddenTypes.value, type];
+  }
 }
 
 function resetDetail(): void {
@@ -159,6 +196,8 @@ function clearPayload(): void {
   unresolved.value = [];
   selectedId.value = '';
   retryError.value = '';
+  searchQuery.value = '';
+  hiddenTypes.value = [];
   resetDetail();
 }
 
@@ -440,7 +479,10 @@ onBeforeUnmount(stopPoll);
     </div>
 
     <div class="page-head">
-      <h1 class="page-title">{{ pageTitle }}</h1>
+      <div>
+        <h1 class="page-title">{{ pageTitle }}</h1>
+        <p class="page-subtitle">交互探索文献、方法、数据集、指标之间的引用与证据关联。</p>
+      </div>
     </div>
 
     <div v-if="loading" class="card muted">正在加载图谱…</div>
@@ -449,126 +491,247 @@ onBeforeUnmount(stopPoll);
     </div>
     <div v-else-if="loadError" class="alert alert-error">{{ loadError }}</div>
     <template v-else-if="view">
-      <section v-if="isDocument && extraction" class="card">
-        <h2 class="card-title">抽取状态</h2>
-        <p>
-          <span class="badge">{{ extraction.graphStatus ?? '尚无图谱状态' }}</span>
-        </p>
-        <p v-if="extraction.failureReason" class="alert alert-error">{{ extraction.failureReason }}</p>
-        <p class="muted">已手动重试 {{ extraction.manualRetryCount }} 次</p>
-        <button v-if="canRetry" type="button" class="btn btn-primary" :disabled="retrying" @click="onRetry">
-          {{ retrying ? '正在重试…' : '重试抽取' }}
-        </button>
-        <p v-if="retryError" class="alert alert-error">{{ retryError }}</p>
-        <ul v-if="extraction.stages.length > 0">
-          <li v-for="stage in extraction.stages" :key="stage.name">{{ stage.name }} {{ stage.status }}</li>
-        </ul>
-        <p v-else class="muted">还没有抽取阶段</p>
-      </section>
+      <div v-if="isDocument && extraction" class="grid-2" style="margin-bottom: 16px">
+        <section class="card" style="margin-bottom: 0">
+          <h2 class="card-title">抽取状态</h2>
+          <p>
+            <span class="badge">{{ extraction.graphStatus ?? '尚无图谱状态' }}</span>
+          </p>
+          <p v-if="extraction.failureReason" class="alert alert-error">{{ extraction.failureReason }}</p>
+          <p class="muted">已手动重试 {{ extraction.manualRetryCount }} 次</p>
+          <button v-if="canRetry" type="button" class="btn btn-primary" :disabled="retrying" @click="onRetry">
+            {{ retrying ? '正在重试…' : '重试抽取' }}
+          </button>
+          <p v-if="retryError" class="alert alert-error">{{ retryError }}</p>
+          <ul v-if="extraction.stages.length > 0">
+            <li v-for="stage in extraction.stages" :key="stage.name">{{ stage.name }} {{ stage.status }}</li>
+          </ul>
+          <p v-else class="muted">还没有抽取阶段</p>
+        </section>
 
-      <section v-if="isDocument" class="card">
-        <h2 class="card-title">未入库引用</h2>
-        <p v-if="unresolved.length === 0" class="muted">没有未匹配的题名</p>
-        <ul v-else>
-          <li v-for="(title, index) in unresolved" :key="`${title}-${index}`">{{ title }}</li>
-        </ul>
-      </section>
+        <section class="card" style="margin-bottom: 0">
+          <h2 class="card-title">未入库引用</h2>
+          <p v-if="unresolved.length === 0" class="empty-state">没有未匹配的题名</p>
+          <ul v-else>
+            <li v-for="(title, index) in unresolved" :key="`${title}-${index}`">{{ title }}</li>
+          </ul>
+        </section>
+      </div>
 
       <div v-if="view.truncated" class="alert alert-warn">节点过多，已按连接数截断</div>
+
       <div v-if="view.nodes.length === 0" class="card">
         <div class="empty-state">还没有可显示的节点</div>
       </div>
-      <div v-else class="grid-2">
-        <section class="card">
-          <h2 class="card-title">节点</h2>
-          <div class="qa-session-list">
-            <button
-              v-for="node in view.nodes"
-              :key="node.id"
-              type="button"
-              class="qa-session-item list-item-btn list-item-row"
-              :class="{ active: selectedId === node.id }"
-              @click="selectNode(node)"
-            >
-              <span style="font-weight: 500">{{ node.name }}</span>
-              <span class="badge">{{ entityLabel(node.type) }}</span>
-            </button>
-          </div>
-          <h2 class="card-title" style="margin-top: 18px">关系</h2>
-          <div v-if="view.edges.length === 0" class="empty-state">没有关系</div>
-          <div v-else class="qa-session-list">
-            <button
-              v-for="edge in view.edges"
-              :key="edge.id"
-              type="button"
-              class="qa-session-item list-item-btn list-item-row"
-              :class="{ active: selectedId === edge.id }"
-              @click="selectEdge(edge)"
-            >
-              <span>{{ nodeName(edge.source) }} · {{ relationLabel(edge.type) }} · {{ nodeName(edge.target) }}</span>
-              <span v-if="edge.suspended" class="badge badge-warn">已挂起</span>
-            </button>
-          </div>
-        </section>
 
-        <section class="card">
-          <h2 class="card-title">详情</h2>
-          <p v-if="detailLoading" class="muted">正在加载…</p>
-          <div v-else-if="detailError" class="alert alert-error">{{ detailError }}</div>
-          <template v-else-if="nodeDetail">
-            <h3>{{ nodeDetail.name }}</h3>
-            <p><span class="badge badge-info">{{ entityLabel(nodeDetail.type) }}</span></p>
-            <p v-if="nodeDetail.documentId">
-              <RouterLink :to="`/documents/${nodeDetail.documentId}`">打开资料</RouterLink>
-            </p>
-            <div v-if="nodeDetail.sources.length === 0" class="empty-state">没有来源页</div>
-            <ul v-else>
-              <li
-                v-for="(source, index) in nodeDetail.sources"
-                :key="`${source.documentId}-${source.pageStart}-${index}`"
+      <template v-else>
+        <div class="graph-toolbar">
+          <div class="graph-search-box">
+            <svg class="graph-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8" />
+              <path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+            <input
+              id="graph-search"
+              v-model="searchQuery"
+              class="input graph-search-input"
+              placeholder="搜索实体名称或类型…"
+              aria-label="搜索图谱实体"
+            />
+          </div>
+
+          <div class="form-inline" style="gap: 12px">
+            <div class="meta-row">
+              <span>显示 {{ filteredGraph.nodes.length }} / {{ view.nodes.length }} 节点</span>
+              <span>·</span>
+              <span>{{ filteredGraph.edges.length }} 条关系</span>
+            </div>
+            <div class="segmented" role="tablist" aria-label="图谱视图模式">
+              <button
+                type="button"
+                class="segmented-item"
+                :class="{ active: viewMode === 'canvas' }"
+                data-testid="graph-mode-canvas"
+                @click="viewMode = 'canvas'"
               >
-                <RouterLink :to="`/documents/${source.documentId}`">{{ source.title }}</RouterLink>
-                第 {{ source.pageStart }} 页
-                <RouterLink
-                  class="btn btn-sm"
-                  style="margin-left: 8px"
-                  :to="`/documents/${source.documentId}/reading?page=${source.pageStart}`"
-                >
-                  对照阅读
+                图谱画布
+              </button>
+              <button
+                type="button"
+                class="segmented-item"
+                :class="{ active: viewMode === 'list' }"
+                data-testid="graph-mode-list"
+                @click="viewMode = 'list'"
+              >
+                列表视图
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="graph-workspace">
+          <GraphCanvas
+            v-if="viewMode === 'canvas'"
+            :nodes="filteredGraph.nodes"
+            :edges="filteredGraph.edges"
+            :selected-id="selectedId"
+            :hidden-types="hiddenTypes"
+            :type-counts="typeCounts"
+            @select-node="selectNode"
+            @select-edge="selectEdge"
+            @toggle-type="toggleTypeFilter"
+          />
+
+          <section v-else class="card" style="margin-bottom: 0">
+            <h2 class="card-title">节点（{{ filteredGraph.nodes.length }}）</h2>
+            <div v-if="filteredGraph.nodes.length === 0" class="empty-state">没有匹配的节点</div>
+            <div v-else class="qa-session-list" style="max-height: 300px">
+              <button
+                v-for="node in filteredGraph.nodes"
+                :key="node.id"
+                type="button"
+                class="qa-session-item list-item-btn list-item-row"
+                :class="{ active: selectedId === node.id }"
+                @click="selectNode(node)"
+              >
+                <span class="form-inline" style="gap: 8px">
+                  <span class="entity-dot" :style="{ backgroundColor: getEntityMeta(node.type).color }" aria-hidden="true" />
+                  <span style="font-weight: 500">{{ node.name }}</span>
+                </span>
+                <span class="badge">{{ entityLabel(node.type) }}</span>
+              </button>
+            </div>
+
+            <h2 class="card-title" style="margin-top: 18px">关系（{{ filteredGraph.edges.length }}）</h2>
+            <div v-if="filteredGraph.edges.length === 0" class="empty-state">没有匹配的关系</div>
+            <div v-else class="qa-session-list" style="max-height: 260px">
+              <button
+                v-for="edge in filteredGraph.edges"
+                :key="edge.id"
+                type="button"
+                class="qa-session-item list-item-btn list-item-row"
+                :class="{ active: selectedId === edge.id }"
+                @click="selectEdge(edge)"
+              >
+                <span>{{ nodeName(edge.source) }} · {{ relationLabel(edge.type) }} · {{ nodeName(edge.target) }}</span>
+                <span v-if="edge.suspended" class="badge badge-warn">已挂起</span>
+              </button>
+            </div>
+          </section>
+
+          <aside class="card graph-inspector" data-testid="graph-inspector">
+            <h2 class="card-title">实体与证据详情</h2>
+            <p v-if="detailLoading" class="muted">正在加载…</p>
+            <div v-else-if="detailError" class="alert alert-error">{{ detailError }}</div>
+
+            <template v-else-if="nodeDetail">
+              <div class="form-inline" style="gap: 8px; margin-bottom: 10px">
+                <span class="entity-dot" :style="{ backgroundColor: getEntityMeta(nodeDetail.type).color }" aria-hidden="true" />
+                <strong style="font-size: 16px">{{ nodeDetail.name }}</strong>
+              </div>
+              <p style="margin-top: 0">
+                <span class="badge badge-info">{{ entityLabel(nodeDetail.type) }}</span>
+              </p>
+              <p v-if="nodeDetail.documentId">
+                <RouterLink class="btn btn-sm btn-primary" :to="`/documents/${nodeDetail.documentId}`">
+                  打开原资料详情
                 </RouterLink>
-              </li>
-            </ul>
-          </template>
-          <template v-else-if="edgeDetail">
-            <p><span class="badge badge-info">{{ relationLabel(edgeDetail.type) }}</span></p>
-            <p>{{ nodeName(edgeDetail.source) }} 到 {{ nodeName(edgeDetail.target) }}</p>
-            <div v-if="edgeDetail.evidence.length === 0" class="empty-state">没有证据</div>
-            <div v-else class="panel-stack">
-              <div
-                v-for="(item, index) in edgeDetail.evidence"
-                :key="`${item.chunkId}-${index}`"
-                class="chunk-card"
-              >
-                <p style="margin-top: 0">{{ item.sentence }}</p>
-                <div class="form-inline" style="gap: 8px">
-                  <button type="button" class="btn btn-sm" @click="openChunk(item.documentId, item.chunkId)">
-                    查看第 {{ item.pageStart }} 页切块
-                  </button>
-                  <RouterLink
-                    class="btn btn-sm"
-                    :to="`/documents/${item.documentId}/reading?page=${item.pageStart}`"
+              </p>
+
+              <div v-if="connectedRelations.length > 0" style="margin-bottom: 14px">
+                <div class="muted" style="margin-bottom: 6px">相邻关联（{{ connectedRelations.length }}）</div>
+                <div class="panel-stack" style="gap: 6px">
+                  <button
+                    v-for="rel in connectedRelations"
+                    :key="rel.edge.id"
+                    type="button"
+                    class="qa-session-item list-item-btn list-item-row"
+                    style="padding: 6px 10px"
+                    @click="rel.otherNode ? selectNode(rel.otherNode) : selectEdge(rel.edge)"
                   >
-                    对照阅读
-                  </RouterLink>
+                    <span class="form-inline" style="gap: 6px; min-width: 0">
+                      <span
+                        v-if="rel.otherNode"
+                        class="entity-dot"
+                        :style="{ backgroundColor: getEntityMeta(rel.otherNode.type).color }"
+                        aria-hidden="true"
+                      />
+                      <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                        {{ rel.otherNode?.name || rel.edge.target }}
+                      </span>
+                    </span>
+                    <span class="badge">{{ getRelationLabel(rel.edge.type, true) }}</span>
+                  </button>
                 </div>
               </div>
+
+              <div class="muted" style="margin-bottom: 6px">原页出处</div>
+              <div v-if="nodeDetail.sources.length === 0" class="empty-state">没有来源页</div>
+              <div v-else class="panel-stack" style="gap: 8px">
+                <div
+                  v-for="(source, index) in nodeDetail.sources"
+                  :key="`${source.documentId}-${source.pageStart}-${index}`"
+                  class="chunk-card"
+                >
+                  <div style="font-weight: 500; margin-bottom: 6px">
+                    <RouterLink :to="`/documents/${source.documentId}`">{{ source.title }}</RouterLink>
+                  </div>
+                  <div class="form-inline" style="justify-content: space-between">
+                    <span class="muted">第 {{ source.pageStart }} 页</span>
+                    <RouterLink
+                      class="btn btn-sm"
+                      :to="`/documents/${source.documentId}/reading?page=${source.pageStart}`"
+                    >
+                      对照阅读
+                    </RouterLink>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <template v-else-if="edgeDetail">
+              <p style="margin-top: 0">
+                <span class="badge badge-info">{{ relationLabel(edgeDetail.type) }}</span>
+              </p>
+              <div class="chunk-card" style="margin-bottom: 12px">
+                <div class="form-inline" style="gap: 6px; font-weight: 500">
+                  <span>{{ nodeName(edgeDetail.source) }}</span>
+                  <span class="muted">→</span>
+                  <span>{{ nodeName(edgeDetail.target) }}</span>
+                </div>
+              </div>
+              <div class="muted" style="margin-bottom: 6px">支持证据（{{ edgeDetail.evidence.length }}）</div>
+              <div v-if="edgeDetail.evidence.length === 0" class="empty-state">没有证据</div>
+              <div v-else class="panel-stack" style="gap: 8px">
+                <div
+                  v-for="(item, index) in edgeDetail.evidence"
+                  :key="`${item.chunkId}-${index}`"
+                  class="chunk-card"
+                >
+                  <p style="margin: 0 0 8px">{{ item.sentence }}</p>
+                  <div class="form-inline" style="gap: 8px">
+                    <button type="button" class="btn btn-sm" @click="openChunk(item.documentId, item.chunkId)">
+                      查看第 {{ item.pageStart }} 页切块
+                    </button>
+                    <RouterLink
+                      class="btn btn-sm"
+                      :to="`/documents/${item.documentId}/reading?page=${item.pageStart}`"
+                    >
+                      对照阅读
+                    </RouterLink>
+                  </div>
+                </div>
+              </div>
+              <div v-if="chunkError" class="alert alert-error" style="margin-top: 10px">{{ chunkError }}</div>
+              <div v-if="chunkDetail" class="citation-detail">{{ chunkDetail.text }}</div>
+            </template>
+
+            <div v-else class="empty-state">
+              点击画布中的任意节点或关系连线，查看实体属性、相邻节点及原文页码证据。
             </div>
-            <div v-if="chunkError" class="alert alert-error">{{ chunkError }}</div>
-            <div v-if="chunkDetail" class="citation-detail">{{ chunkDetail.text }}</div>
-          </template>
-          <div v-else class="empty-state">选择一个节点或一条关系查看详情与证据</div>
-        </section>
-      </div>
+          </aside>
+        </div>
+      </template>
     </template>
   </div>
 </template>
