@@ -557,6 +557,7 @@ label {
   border-radius: 6px;
   font-size: var(--text-sm);
   font-weight: 500;
+  white-space: nowrap;
   background: var(--surface-subtle);
   color: var(--text-muted);
   border: 1px solid transparent;
@@ -978,6 +979,15 @@ tbody tr:hover {
   .auth-card {
     margin: 24px auto;
     padding: 20px;
+  }
+
+  .table-wrap table {
+    min-width: 620px;
+  }
+
+  .table-wrap th,
+  .table-wrap td {
+    white-space: nowrap;
   }
 }
 
