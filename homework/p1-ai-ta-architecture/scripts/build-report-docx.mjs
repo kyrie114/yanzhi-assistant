@@ -331,7 +331,7 @@ const coverParas = [
 
 const infoRows = [
   ['课程名称', '软件体系结构'],
-  ['团队成员', '陆顺鑫、Salami Moses'],
+  ['团队成员', '陆顺鑫（26210812000010）\nSalami Moses Victor（26550854040004）'],
   ['专业班级', '计算机科学与技术'],
   ['队　　长', '陆顺鑫'],
 ];
@@ -344,7 +344,7 @@ const coverTable = `<w:tbl>
   <w:tblGrid><w:gridCol w:w="2100"/><w:gridCol w:w="5100"/></w:tblGrid>
   ${infoRows.map(([k, v]) => `<w:tr>
     <w:tc><w:tcPr><w:tcW w:w="2100" w:type="dxa"/></w:tcPr>${pXml(runsXml(k, { font: 'SimHei', sz: 28 }), '<w:jc w:val="right"/>')}</w:tc>
-    <w:tc><w:tcPr><w:tcW w:w="5100" w:type="dxa"/><w:tcBorders><w:bottom w:val="single" w:sz="8" w:space="0" w:color="000000"/></w:tcBorders></w:tcPr>${pXml(runsXml(v, { font: 'SimSun', sz: 28 }), '<w:jc w:val="center"/>')}</w:tc>
+    <w:tc><w:tcPr><w:tcW w:w="5100" w:type="dxa"/><w:tcBorders><w:bottom w:val="single" w:sz="8" w:space="0" w:color="000000"/></w:tcBorders></w:tcPr>${v.split('\n').map((line) => pXml(runsXml(line, { font: 'SimSun', sz: 26 }), '<w:jc w:val="center"/>')).join('')}</w:tc>
   </w:tr>`).join('')}
 </w:tbl>`;
 

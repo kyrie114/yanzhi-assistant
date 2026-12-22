@@ -240,7 +240,7 @@ function buildCoverHtml() {
   </div>
   <table class="cover-info">
     <tr><td class="k">课程名称</td><td class="v">软件体系结构</td></tr>
-    <tr><td class="k">团队成员</td><td class="v">陆顺鑫、Salami Moses</td></tr>
+    <tr><td class="k">团队成员</td><td class="v">陆顺鑫（26210812000010）<br/>Salami Moses Victor（26550854040004）</td></tr>
     <tr><td class="k">专业班级</td><td class="v">计算机科学与技术</td></tr>
     <tr><td class="k">队　　长</td><td class="v">陆顺鑫</td></tr>
   </table>
