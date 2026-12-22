@@ -22,11 +22,12 @@ import {
 import { ApiError } from '../api/http';
 import type { Doc, FeedbackReason, KB, QAFeedback, QAScope, QASession, RetrievalItem, Tag, UserPreference } from '../api/types';
 import CitationList from '../components/CitationList.vue';
-import QAScopeBar from '../components/qa/QAScopeBar.vue';
 import QATurnCard from '../components/qa/QATurnCard.vue';
+import { useAuth } from '../auth';
+import { signOut } from '../lib/logout';
 import { preferenceKindLabel } from '../lib/preferences';
 import { parseSSE } from '../lib/sse';
-import { formatBeijingTime } from '../lib/time';
+import { useTheme } from '../lib/theme';
 import {
   applyEvent,
   createInitialTurnState,
@@ -37,6 +38,42 @@ import {
 
 const route = useRoute();
 const router = useRouter();
+const { emailVerified, role } = useAuth();
+const { isDark, toggleTheme } = useTheme();
+const inspectorOpen = ref(true);
+const loggingOut = ref(false);
+
+async function onLogout(): Promise<void> {
+  loggingOut.value = true;
+  try {
+    await signOut(router);
+  } finally {
+    loggingOut.value = false;
+  }
+}
+
+function compactRelativeTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const diffMin = Math.floor((Date.now() - ts) / 60000);
+  if (diffMin < 1) return '刚刚';
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h`;
+  return `${Math.floor(diffHr / 24)}d`;
+}
+
+function toggleScopeId(list: string[], id: string): string[] {
+  return list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
+}
+
+function onKeyShortcut(e: KeyboardEvent): void {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n' && !isStreaming.value) {
+    e.preventDefault();
+    void onCreateSession();
+  }
+}
+
 const sessionIdParam = computed(() => {
   const raw = route.params.sessionId;
   return typeof raw === 'string' && raw ? raw : null;
@@ -140,6 +177,34 @@ const stageText = computed(() => {
 });
 
 const readyDocs = computed(() => allDocs.value.filter((d) => d.status === '已完成'));
+
+const activeKbName = computed(() => {
+  if (scopeType.value === 'kb' && selectedKbId.value) {
+    return kbs.value.find((k) => k.id === selectedKbId.value)?.name ?? '指定知识库';
+  }
+  if (scopeType.value === 'tags') return '按标签检索';
+  if (scopeType.value === 'documents') return '按资料检索';
+  return '全部课程资料';
+});
+
+const latestRetrievalItems = computed<RetrievalItem[]>(() => {
+  if (liveTurn.value?.state.retrieval.length) return liveTurn.value.state.retrieval;
+  const turns = activeSession.value?.turns ?? [];
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const t = turns[i];
+    if (t && retrievalHistory.value[t.id]?.length) {
+      return retrievalHistory.value[t.id] ?? [];
+    }
+  }
+  return [];
+});
+
+const inspectorDocs = computed(() => {
+  if (scopeType.value === 'kb' && selectedKbId.value) {
+    return readyDocs.value.filter((d) => d.kbId === selectedKbId.value);
+  }
+  return readyDocs.value;
+});
 
 const suggestScope = computed(() => {
   if (scopeType.value === 'kb' && selectedKbId.value) {
@@ -557,6 +622,7 @@ watch(
 );
 
 onMounted(async () => {
+  window.addEventListener('keydown', onKeyShortcut);
   if (typeof route.query.q === 'string' && route.query.q.trim()) {
     questionInput.value = route.query.q.trim();
   }
@@ -570,77 +636,193 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyShortcut);
   streamController?.abort();
   streamController = null;
 });
 </script>
 
 <template>
-  <div class="qa-layout">
-    <aside class="qa-sidebar">
-      <button
-        type="button"
-        class="btn btn-primary"
-        style="width: 100%"
-        :disabled="creatingSession"
-        @click="onCreateSession"
-      >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+  <div class="qa-ide-layout" :class="{ 'inspector-collapsed': !inspectorOpen }">
+    <!-- Left Unified Navigation & Grouped Session Sidebar -->
+    <aside class="qa-ide-sidebar" aria-label="工作空间与会话导航">
+      <div class="qa-ide-brandbar">
+        <RouterLink class="brand" to="/">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M12 2.5v19M2.5 12h19M5.28 5.28l13.44 13.44M18.72 5.28 5.28 18.72" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span>研智助手</span>
+        </RouterLink>
+        <button
+          type="button"
+          class="icon-btn"
+          data-testid="theme-toggle"
+          :aria-label="isDark ? '切换为浅色模式' : '切换为深色模式'"
+          :title="isDark ? '切换为浅色模式' : '切换为深色模式'"
+          @click="toggleTheme"
+        >
+          <svg v-if="isDark" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.8" />
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a7.5 7.5 0 1 0 11 11Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="qa-ide-actions">
+        <button
+          type="button"
+          class="qa-ide-action-btn"
+          :disabled="creatingSession"
+          @click="onCreateSession"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+          </svg>
+          <span>{{ creatingSession ? '创建中…' : '新建会话' }}</span>
+          <kbd class="kbd-hint">Ctrl+N</kbd>
+        </button>
+        <RouterLink class="qa-ide-action-btn" to="/kbs">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22V5.5Zm16 0A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2V5.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+          </svg>
+          <span>知识库</span>
+        </RouterLink>
+        <RouterLink class="qa-ide-action-btn" to="/research">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7" />
+            <path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+          </svg>
+          <span>深度查阅</span>
+        </RouterLink>
+        <RouterLink class="qa-ide-action-btn" to="/graph">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="6" cy="12" r="2.5" stroke="currentColor" stroke-width="1.7" />
+            <circle cx="18" cy="6" r="2.5" stroke="currentColor" stroke-width="1.7" />
+            <circle cx="18" cy="18" r="2.5" stroke="currentColor" stroke-width="1.7" />
+            <path d="M8.3 10.9 15.7 7.1M8.3 13.1l7.4 3.8" stroke="currentColor" stroke-width="1.5" />
+          </svg>
+          <span>知识图谱</span>
+        </RouterLink>
+      </div>
+
+      <div class="qa-ide-group-head">
+        <span>课程会话</span>
+        <span>{{ sessions.length }}</span>
+      </div>
+      <div class="qa-ide-group-sub">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
         </svg>
-        <span>{{ creatingSession ? '创建中…' : '新建对话' }}</span>
-      </button>
+        <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ activeKbName }}</span>
+      </div>
 
-      <div v-if="sidebarError" class="alert alert-error" style="margin-bottom: 0">{{ sidebarError }}</div>
+      <div v-if="sidebarError" class="alert alert-error" style="margin: 4px 0">{{ sidebarError }}</div>
 
-      <div v-if="sessions.length === 0" class="empty-state">暂无历史对话</div>
+      <div v-if="sessions.length === 0" class="muted" style="padding: 10px 8px; font-size: 12.5px">
+        暂无历史会话
+      </div>
       <div v-else class="qa-session-list">
         <div
           v-for="s in sessions"
           :key="s.id"
           class="qa-session-item"
-          :class="{ active: sessionIdParam === s.id }"
+          :class="{ active: sessionIdParam === s.id, 'is-editing': renamingId === s.id || deletingId === s.id }"
         >
           <template v-if="renamingId === s.id">
-            <input v-model="renameText" class="input" maxlength="80" style="margin-bottom: 6px" />
-            <div class="form-inline">
+            <input v-model="renameText" class="input" maxlength="80" style="min-height: 28px; padding: 3px 7px; margin-bottom: 5px; font-size: 12.5px" />
+            <div class="form-inline" style="gap: 4px">
               <button type="button" class="btn btn-primary btn-sm" @click="onSaveRename(s.id)">保存</button>
               <button type="button" class="btn btn-ghost btn-sm" @click="renamingId = null">取消</button>
             </div>
           </template>
           <template v-else-if="deletingId === s.id">
-            <div class="muted" style="margin-bottom: 6px">确认删除此会话？</div>
-            <div class="form-inline">
+            <div class="muted" style="margin-bottom: 5px; font-size: 12px">确认删除此会话？</div>
+            <div class="form-inline" style="gap: 4px">
               <button type="button" class="btn btn-danger btn-sm" @click="onConfirmDelete(s.id)">确认</button>
               <button type="button" class="btn btn-ghost btn-sm" @click="deletingId = null">取消</button>
             </div>
           </template>
           <template v-else>
-            <RouterLink class="qa-session-title" :to="`/qa/${s.id}`">{{ s.title }}</RouterLink>
-            <div class="form-inline" style="justify-content: space-between; gap: 6px">
-              <span class="muted">{{ formatBeijingTime(s.updatedAt) }}</span>
-              <div class="form-inline qa-session-actions" style="gap: 2px">
-                <button type="button" class="btn btn-ghost btn-sm" @click="startRename(s)">重命名</button>
-                <button type="button" class="btn btn-ghost btn-sm" style="color: var(--danger)" @click="deletingId = s.id">
-                  删除
-                </button>
-              </div>
+            <RouterLink class="qa-session-title" :to="`/qa/${s.id}`" :title="s.title">{{ s.title }}</RouterLink>
+            <span class="qa-session-time">{{ compactRelativeTime(s.updatedAt) }}</span>
+            <div class="qa-session-actions">
+              <button
+                type="button"
+                class="qa-row-icon-btn"
+                aria-label="重命名"
+                title="重命名"
+                @click.stop="startRename(s)"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M4 20h4l10.5-10.5a2.12 2.12 0 0 0-3-3L5 17v3Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="qa-row-icon-btn is-danger"
+                aria-label="删除"
+                title="删除"
+                @click.stop="deletingId = s.id"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M4 7h16M9 7V5h6v2M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
             </div>
           </template>
         </div>
       </div>
+
+      <div class="qa-ide-footer">
+        <RouterLink class="qa-ide-action-btn" to="/settings">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.7" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .69.4 1.31 1.03 1.58.3.13.62.2.94.2H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" stroke="currentColor" stroke-width="1.5" />
+          </svg>
+          <span>账号设置</span>
+        </RouterLink>
+        <div class="qa-ide-user">
+          <span class="avatar-dot" style="width: 22px; height: 22px; font-size: 11px" aria-hidden="true">研</span>
+          <span style="flex: 1; font-weight: 500; color: var(--text-secondary)">{{ role }}</span>
+          <button type="button" class="btn btn-sm btn-ghost" style="padding: 2px 7px; min-height: 24px; font-size: 12px" :disabled="loggingOut" @click="onLogout">
+            退出
+          </button>
+        </div>
+      </div>
     </aside>
 
+    <!-- Center Conversation Stage -->
     <section class="qa-main">
-      <QAScopeBar
-        v-model:scope-type="scopeType"
-        v-model:selected-kb-id="selectedKbId"
-        v-model:selected-tag-ids="selectedTagIds"
-        v-model:selected-doc-ids="selectedDocIds"
-        :kbs="kbs"
-        :tags="tags"
-        :ready-docs="readyDocs"
-      />
+      <div v-if="!emailVerified" class="verify-strip">
+        <span>当前邮箱未验证，请查收邮件或前往</span>
+        <RouterLink to="/settings">账号设置</RouterLink>
+        <span>重发验证邮件</span>
+      </div>
+
+      <header class="qa-topbar">
+        <div class="qa-breadcrumb">
+          <span class="qa-breadcrumb-kb">{{ activeKbName }}</span>
+          <span class="qa-breadcrumb-sep">/</span>
+          <span class="qa-breadcrumb-title">{{ activeSession?.title || '新对话' }}</span>
+        </div>
+        <button
+          type="button"
+          class="icon-btn"
+          :aria-label="inspectorOpen ? '收起概览栏' : '展开概览栏'"
+          :title="inspectorOpen ? '收起概览栏' : '展开概览栏'"
+          @click="inspectorOpen = !inspectorOpen"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7" />
+            <path d="M15 4v16" stroke="currentColor" stroke-width="1.7" />
+          </svg>
+        </button>
+      </header>
 
       <div ref="threadEl" class="qa-thread">
         <div class="qa-thread-inner">
@@ -688,13 +870,8 @@ onBeforeUnmount(() => {
             class="qa-welcome"
           >
             <div class="qa-welcome-emblem" aria-hidden="true">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                <path
-                  d="M12 3l2.2 5.4L20 10.6l-5.8 2.2L12 18.2l-2.2-5.4L4 10.6l5.8-2.2L12 3Z"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linejoin="round"
-                />
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+                <path d="M12 2.2v19.6M2.2 12h19.6M5.07 5.07l13.86 13.86M18.93 5.07 5.07 18.93" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
               </svg>
             </div>
             <h1 class="qa-welcome-title">
@@ -755,13 +932,8 @@ onBeforeUnmount(() => {
 
             <div class="chat-msg-assistant">
               <div class="chat-avatar" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M12 3l2.2 5.4L20 10.6l-5.8 2.2L12 18.2l-2.2-5.4L4 10.6l5.8-2.2L12 3Z"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linejoin="round"
-                  />
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+                  <path d="M12 2.8v18.4M2.8 12h18.4M5.5 5.5l13 13M18.5 5.5l-13 13" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
                 </svg>
               </div>
               <div class="chat-assistant-body">
@@ -846,14 +1018,24 @@ onBeforeUnmount(() => {
             @keydown="onComposerKeydown"
           />
           <div class="qa-composer-toolbar">
-            <label class="composer-toggle" :class="{ active: webSearch }">
-              <input v-model="webSearch" type="checkbox" :disabled="isStreaming" />
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7" />
-                <path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" stroke="currentColor" stroke-width="1.6" />
-              </svg>
-              <span>补充公开网页检索</span>
-            </label>
+            <div class="form-inline" style="gap: 6px">
+              <select
+                v-if="scopeType === 'kb' && kbs.length > 0"
+                v-model="selectedKbId"
+                class="qa-composer-scope-select"
+                aria-label="选择知识库"
+              >
+                <option v-for="kb in kbs" :key="kb.id" :value="kb.id">{{ kb.name }}</option>
+              </select>
+              <label class="composer-toggle" :class="{ active: webSearch }">
+                <input v-model="webSearch" type="checkbox" :disabled="isStreaming" />
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7" />
+                  <path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" stroke="currentColor" stroke-width="1.6" />
+                </svg>
+                <span>公开网页</span>
+              </label>
+            </div>
             <div class="form-inline">
               <button
                 v-if="isStreaming"
@@ -865,7 +1047,7 @@ onBeforeUnmount(() => {
                 {{ stopping ? '正在停止…' : '停止生成' }}
               </button>
               <button type="submit" class="btn btn-primary" :disabled="isStreaming">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
                 <span>{{ isStreaming ? '生成中…' : '发送提问' }}</span>
@@ -875,5 +1057,76 @@ onBeforeUnmount(() => {
         </form>
       </div>
     </section>
+
+    <!-- Right Floating Inspector Card -->
+    <aside v-if="inspectorOpen" class="qa-inspector-wrap" aria-label="会话概览">
+      <div class="qa-inspector-card">
+        <div class="qa-inspector-section">
+          <div class="qa-inspector-head">
+            <span>概览</span>
+          </div>
+          <div class="qa-inspector-pill-grid" role="radiogroup" aria-label="检索范围">
+            <button type="button" class="qa-inspector-pill" :class="{ active: scopeType === 'all' }" @click="scopeType = 'all'">全部资料</button>
+            <button type="button" class="qa-inspector-pill" :class="{ active: scopeType === 'kb' }" @click="scopeType = 'kb'">知识库</button>
+            <button type="button" class="qa-inspector-pill" :class="{ active: scopeType === 'tags' }" @click="scopeType = 'tags'">标签</button>
+            <button type="button" class="qa-inspector-pill" :class="{ active: scopeType === 'documents' }" @click="scopeType = 'documents'">指定资料</button>
+          </div>
+          <select v-if="scopeType === 'kb'" v-model="selectedKbId" class="select" style="min-height: 30px; padding: 3px 8px; font-size: 12.5px">
+            <option value="">请选择知识库</option>
+            <option v-for="kb in kbs" :key="kb.id" :value="kb.id">{{ kb.name }}（{{ kb.readyCount }}/{{ kb.documentCount }}）</option>
+          </select>
+          <div v-else-if="scopeType === 'tags'" class="tag-chip-list">
+            <span v-if="tags.length === 0" class="muted" style="font-size: 12px">暂无标签</span>
+            <label v-for="t in tags" :key="t.id" class="checkbox-chip" :class="{ active: selectedTagIds.includes(t.id) }" style="font-size: 12px; padding: 2px 8px">
+              <input type="checkbox" :checked="selectedTagIds.includes(t.id)" @change="selectedTagIds = toggleScopeId(selectedTagIds, t.id)" />
+              <span>{{ t.name }}</span>
+            </label>
+          </div>
+          <div v-else-if="scopeType === 'documents'" class="tag-chip-list">
+            <span v-if="readyDocs.length === 0" class="muted" style="font-size: 12px">暂无已完成资料</span>
+            <label v-for="d in readyDocs" :key="d.id" class="checkbox-chip" :class="{ active: selectedDocIds.includes(d.id) }" style="font-size: 12px; padding: 2px 8px">
+              <input type="checkbox" :checked="selectedDocIds.includes(d.id)" @change="selectedDocIds = toggleScopeId(selectedDocIds, d.id)" />
+              <span>{{ d.title }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="qa-inspector-section">
+          <div class="qa-inspector-head">
+            <span>检索依据</span>
+            <span class="qa-inspector-count">{{ latestRetrievalItems.length }}</span>
+          </div>
+          <div v-if="latestRetrievalItems.length === 0" class="muted" style="font-size: 12px">
+            提问后将在此展示命中出处
+          </div>
+          <div v-else style="display: flex; flex-direction: column; gap: 3px">
+            <div v-for="item in latestRetrievalItems" :key="item.alias + (item.chunkId || item.url || '')" class="qa-inspector-row" :title="item.label">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" style="flex-shrink: 0; color: var(--primary)" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+                <path d="M14 2v6h6M8 13h8M8 17h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+              <span class="qa-inspector-row-text">[{{ item.alias }}] {{ item.label }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="qa-inspector-section">
+          <div class="qa-inspector-head">
+            <span>课程资料</span>
+            <span class="qa-inspector-count">{{ inspectorDocs.length }}</span>
+          </div>
+          <div v-if="inspectorDocs.length === 0" class="muted" style="font-size: 12px">暂无已完成资料</div>
+          <div v-else style="display: flex; flex-direction: column; gap: 3px">
+            <RouterLink v-for="d in inspectorDocs" :key="d.id" class="qa-inspector-row" :to="`/documents/${d.id}`" :title="d.title">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" style="flex-shrink: 0; color: var(--text-faint)" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+                <path d="M14 2v6h6" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+              </svg>
+              <span class="qa-inspector-row-text">{{ d.title }}</span>
+            </RouterLink>
+          </div>
+        </div>
+      </div>
+    </aside>
   </div>
 </template>

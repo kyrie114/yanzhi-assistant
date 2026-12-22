@@ -30,13 +30,8 @@ const emit = defineEmits<{
 
     <div class="chat-msg-assistant">
       <div class="chat-avatar" aria-hidden="true">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-          <path
-            d="M12 3l2.2 5.4L20 10.6l-5.8 2.2L12 18.2l-2.2-5.4L4 10.6l5.8-2.2L12 3Z"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linejoin="round"
-          />
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+          <path d="M12 2.8v18.4M2.8 12h18.4M5.5 5.5l13 13M18.5 5.5l-13 13" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         </svg>
       </div>
 

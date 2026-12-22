@@ -34,13 +34,19 @@ async function onLogout(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="isAuthenticated" class="app-shell has-sidebar" :class="{ 'is-qa-shell': route.name === 'qa' }">
+  <div v-if="isAuthenticated && route.name === 'qa' && !isAdmin" class="app-shell is-qa-shell">
+    <main class="app-main qa-full" style="height: 100vh">
+      <RouterView />
+    </main>
+  </div>
+
+  <div v-else-if="isAuthenticated" class="app-shell has-sidebar">
     <aside class="app-header app-sidebar" aria-label="侧边导航">
       <div class="sidebar-brand-row">
         <RouterLink class="brand" to="/">
           <span class="brand-mark" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-              <path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H12v19H7.5A2.5 2.5 0 0 0 5 23V4.5Zm14 0A2.5 2.5 0 0 0 16.5 2H12v19h4.5a2.5 2.5 0 0 1 2.5 2V4.5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+              <path d="M12 2.5v19M2.5 12h19M5.28 5.28l13.44 13.44M18.72 5.28 5.28 18.72" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />
             </svg>
           </span>
           <span>研智助手</span>
@@ -164,8 +170,8 @@ async function onLogout(): Promise<void> {
       <div class="header-left">
         <RouterLink class="brand" to="/">
           <span class="brand-mark" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-              <path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H12v19H7.5A2.5 2.5 0 0 0 5 23V4.5Zm14 0A2.5 2.5 0 0 0 16.5 2H12v19h4.5a2.5 2.5 0 0 1 2.5 2V4.5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+              <path d="M12 2.5v19M2.5 12h19M5.28 5.28l13.44 13.44M18.72 5.28 5.28 18.72" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />
             </svg>
           </span>
           <span>研智助手</span>

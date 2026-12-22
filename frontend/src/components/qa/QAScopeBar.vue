@@ -28,16 +28,17 @@ function toggleId(list: string[], id: string): string[] {
 <template>
   <div class="qa-scope-strip">
     <div class="qa-scope-strip-inner">
-      <div class="form-inline" style="justify-content: space-between; gap: 10px">
-        <div class="form-inline" style="gap: 6px; color: var(--text-secondary); font-size: var(--text-sm); font-weight: 600">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <div class="qa-scope-row">
+        <div class="form-inline" style="gap: 6px; color: var(--text-muted); font-size: 12.5px; font-weight: 500; flex-shrink: 0">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <ellipse cx="12" cy="5.5" rx="7.5" ry="3" stroke="currentColor" stroke-width="1.7" />
             <path d="M4.5 5.5v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6" stroke="currentColor" stroke-width="1.7" />
             <path d="M4.5 11.5v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6" stroke="currentColor" stroke-width="1.7" />
           </svg>
-          <span>检索范围</span>
+          <span>范围</span>
         </div>
-        <div class="segmented" role="radiogroup" aria-label="检索范围">
+
+        <div class="segmented qa-scope-segmented" role="radiogroup" aria-label="检索范围">
           <label class="segmented-item" :class="{ active: props.scopeType === 'all' }">
             <input
               type="radio"
@@ -56,7 +57,7 @@ function toggleId(list: string[], id: string): string[] {
               :checked="props.scopeType === 'kb'"
               @change="emit('update:scopeType', 'kb')"
             />
-            <span>指定知识库</span>
+            <span>知识库</span>
           </label>
           <label class="segmented-item" :class="{ active: props.scopeType === 'tags' }">
             <input
@@ -66,7 +67,7 @@ function toggleId(list: string[], id: string): string[] {
               :checked="props.scopeType === 'tags'"
               @change="emit('update:scopeType', 'tags')"
             />
-            <span>指定标签</span>
+            <span>标签</span>
           </label>
           <label class="segmented-item" :class="{ active: props.scopeType === 'documents' }">
             <input
@@ -76,26 +77,24 @@ function toggleId(list: string[], id: string): string[] {
               :checked="props.scopeType === 'documents'"
               @change="emit('update:scopeType', 'documents')"
             />
-            <span>指定资料</span>
+            <span>资料</span>
           </label>
         </div>
-      </div>
 
-      <div v-if="props.scopeType === 'kb'" style="margin-top: 8px">
         <select
+          v-if="props.scopeType === 'kb'"
           :value="props.selectedKbId"
-          class="select"
-          style="max-width: 360px"
+          class="select qa-scope-select"
           @change="emit('update:selectedKbId', ($event.target as HTMLSelectElement).value)"
         >
           <option value="">请选择知识库</option>
           <option v-for="kb in props.kbs" :key="kb.id" :value="kb.id">
-            {{ kb.name }}（已完成 {{ kb.readyCount }}/{{ kb.documentCount }} 篇）
+            {{ kb.name }}（{{ kb.readyCount }}/{{ kb.documentCount }}）
           </option>
         </select>
       </div>
 
-      <div v-else-if="props.scopeType === 'tags'" style="margin-top: 8px">
+      <div v-if="props.scopeType === 'tags'" style="margin-top: 8px">
         <div v-if="props.tags.length === 0" class="muted">暂无标签</div>
         <div v-else class="tag-chip-list">
           <label
