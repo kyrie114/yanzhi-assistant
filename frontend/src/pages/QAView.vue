@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  activateQAChatModel,
   confirmPreference,
   createQASession,
   deletePreference,
@@ -10,6 +11,7 @@ import {
   listDocuments,
   listKBs,
   listPreferences,
+  listQAChatModels,
   listQASessions,
   listTags,
   getSuggestedQuestions,
@@ -20,11 +22,11 @@ import {
   stopQASession,
 } from '../api/endpoints';
 import { ApiError } from '../api/http';
-import type { Doc, FeedbackReason, KB, QAFeedback, QAScope, QASession, RetrievalItem, Tag, UserPreference } from '../api/types';
+import type { ChatModelOption, Doc, FeedbackReason, KB, ModelProtocol, QAFeedback, QAScope, QASession, RetrievalItem, Tag, UserPreference } from '../api/types';
 import CitationList from '../components/CitationList.vue';
+import UserAvatarMenu from '../components/UserAvatarMenu.vue';
 import QATurnCard from '../components/qa/QATurnCard.vue';
 import { useAuth } from '../auth';
-import { signOut } from '../lib/logout';
 import { preferenceKindLabel } from '../lib/preferences';
 import { parseSSE } from '../lib/sse';
 import { useTheme } from '../lib/theme';
@@ -38,17 +40,72 @@ import {
 
 const route = useRoute();
 const router = useRouter();
-const { emailVerified, role } = useAuth();
+const { emailVerified } = useAuth();
 const { isDark, toggleTheme } = useTheme();
 const inspectorOpen = ref(true);
-const loggingOut = ref(false);
 
-async function onLogout(): Promise<void> {
-  loggingOut.value = true;
+const chatModels = ref<ChatModelOption[]>([]);
+const modelMenuOpen = ref(false);
+const switchingModel = ref(false);
+const modelMenuWrap = ref<HTMLElement | null>(null);
+
+const activeChatModel = computed(
+  () => chatModels.value.find((m) => m.isActive) ?? chatModels.value[0] ?? null,
+);
+
+function protocolBadgeLabel(protocol: ModelProtocol): string {
+  switch (protocol) {
+    case 'anthropic':
+      return 'Anthropic';
+    case 'gemini':
+      return 'Gemini';
+    case 'ollama':
+      return 'Ollama';
+    default:
+      return 'OpenAI';
+  }
+}
+
+async function refreshChatModels(): Promise<void> {
   try {
-    await signOut(router);
+    chatModels.value = await listQAChatModels();
+  } catch {
+    // Non-blocking fallback when connected to backends without /api/v1/qa/models
+  }
+}
+
+async function onSelectChatModel(model: ChatModelOption): Promise<void> {
+  if (model.isActive || switchingModel.value || isStreaming.value) {
+    modelMenuOpen.value = false;
+    return;
+  }
+  switchingModel.value = true;
+  askError.value = '';
+  try {
+    const activated = await activateQAChatModel(model.id);
+    chatModels.value = chatModels.value.map((item) => ({
+      ...item,
+      isActive: item.id === activated.id,
+    }));
+    modelMenuOpen.value = false;
+  } catch (err) {
+    askError.value = err instanceof ApiError ? err.message : '切换模型失败，请稍后重试';
   } finally {
-    loggingOut.value = false;
+    switchingModel.value = false;
+  }
+}
+
+function onDocMouseDown(e: MouseEvent): void {
+  if (!modelMenuOpen.value) return;
+  const target = e.target as Node | null;
+  if (modelMenuWrap.value && target && !modelMenuWrap.value.contains(target)) {
+    modelMenuOpen.value = false;
+  }
+}
+
+function onDocEscape(e: KeyboardEvent): void {
+  if (e.key === 'Escape' && modelMenuOpen.value) {
+    modelMenuOpen.value = false;
   }
 }
 
@@ -623,6 +680,8 @@ watch(
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeyShortcut);
+  document.addEventListener('mousedown', onDocMouseDown);
+  document.addEventListener('keydown', onDocEscape);
   if (typeof route.query.q === 'string' && route.query.q.trim()) {
     questionInput.value = route.query.q.trim();
   }
@@ -631,12 +690,15 @@ onMounted(async () => {
     loadResources(),
     loadSessionDetail(sessionIdParam.value),
     refreshPendingPreferences(),
+    refreshChatModels(),
   ]);
   scrollThreadToBottom();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyShortcut);
+  document.removeEventListener('mousedown', onDocMouseDown);
+  document.removeEventListener('keydown', onDocEscape);
   streamController?.abort();
   streamController = null;
 });
@@ -779,20 +841,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="qa-ide-footer">
-        <RouterLink class="qa-ide-action-btn" to="/settings">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.7" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .69.4 1.31 1.03 1.58.3.13.62.2.94.2H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" stroke="currentColor" stroke-width="1.5" />
-          </svg>
-          <span>账号设置</span>
-        </RouterLink>
-        <div class="qa-ide-user">
-          <span class="avatar-dot" style="width: 22px; height: 22px; font-size: 11px" aria-hidden="true">研</span>
-          <span style="flex: 1; font-weight: 500; color: var(--text-secondary)">{{ role }}</span>
-          <button type="button" class="btn btn-sm btn-ghost" style="padding: 2px 7px; min-height: 24px; font-size: 12px" :disabled="loggingOut" @click="onLogout">
-            退出
-          </button>
-        </div>
+        <UserAvatarMenu compact />
       </div>
     </aside>
 
@@ -1035,6 +1084,58 @@ onBeforeUnmount(() => {
                 </svg>
                 <span>公开网页</span>
               </label>
+
+              <div v-if="chatModels.length > 0" ref="modelMenuWrap" class="qa-model-switcher">
+                <button
+                  type="button"
+                  class="composer-model-btn"
+                  :class="{ active: modelMenuOpen }"
+                  data-testid="qa-model-switcher"
+                  :disabled="isStreaming || switchingModel"
+                  :aria-expanded="modelMenuOpen"
+                  aria-haspopup="listbox"
+                  :title="activeChatModel ? `${activeChatModel.name} (${activeChatModel.modelName})` : '切换对话模型'"
+                  @click="modelMenuOpen = !modelMenuOpen"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M12 3 14.5 9.5 21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+                  </svg>
+                  <span class="composer-model-name">{{ switchingModel ? '切换中…' : activeChatModel?.name || '切换模型' }}</span>
+                  <span v-if="activeChatModel && !switchingModel" class="composer-model-proto">{{ protocolBadgeLabel(activeChatModel.protocol) }}</span>
+                  <svg class="composer-model-chevron" :class="{ open: modelMenuOpen }" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="m6 15 6-6 6 6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+
+                <div
+                  v-if="modelMenuOpen"
+                  class="qa-model-menu"
+                  role="listbox"
+                  aria-label="切换对话模型"
+                  data-testid="qa-model-menu"
+                >
+                  <div class="qa-model-menu-head">切换对话模型（运行期热切换）</div>
+                  <button
+                    v-for="m in chatModels"
+                    :key="m.id"
+                    type="button"
+                    class="qa-model-option"
+                    :class="{ active: m.isActive }"
+                    role="option"
+                    :aria-selected="m.isActive"
+                    :disabled="switchingModel"
+                    @click="onSelectChatModel(m)"
+                  >
+                    <span class="qa-model-option-main">
+                      <span class="qa-model-option-name">{{ m.name }}</span>
+                      <span class="qa-model-option-sub">{{ protocolBadgeLabel(m.protocol) }} · {{ m.modelName }}</span>
+                    </span>
+                    <svg v-if="m.isActive" class="qa-model-check" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="m5 12 4.5 4.5L19 7" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
             </div>
             <div class="form-inline">
               <button

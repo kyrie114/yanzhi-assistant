@@ -1,19 +1,17 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
+import { RouterLink, RouterView, useRoute } from 'vue-router';
 import { getHealth } from './api/endpoints';
 import type { HealthStatus } from './api/types';
 import { useAuth } from './auth';
-import { signOut } from './lib/logout';
+import UserAvatarMenu from './components/UserAvatarMenu.vue';
 import { useTheme } from './lib/theme';
 
-const router = useRouter();
 const route = useRoute();
-const { isAuthenticated, isAdmin, emailVerified, role } = useAuth();
+const { isAuthenticated, isAdmin, emailVerified } = useAuth();
 const { isDark, toggleTheme } = useTheme();
 
 const health = ref<HealthStatus | null>(null);
-const loggingOut = ref(false);
 
 onMounted(async () => {
   try {
@@ -22,15 +20,6 @@ onMounted(async () => {
     health.value = null;
   }
 });
-
-async function onLogout(): Promise<void> {
-  loggingOut.value = true;
-  try {
-    await signOut(router);
-  } finally {
-    loggingOut.value = false;
-  }
-}
 </script>
 
 <template>
@@ -117,13 +106,6 @@ async function onLogout(): Promise<void> {
             <span>知识图谱</span>
           </RouterLink>
         </template>
-        <RouterLink class="nav-link" to="/settings">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .69.4 1.31 1.03 1.58.3.13.62.2.94.2H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" stroke="currentColor" stroke-width="1.6" />
-          </svg>
-          <span>账号设置</span>
-        </RouterLink>
       </nav>
 
       <div class="sidebar-footer">
@@ -137,15 +119,7 @@ async function onLogout(): Promise<void> {
           <span class="status-dot" aria-hidden="true" />
           {{ health.docreader === 'serving' ? '解析服务就绪' : '解析服务未就绪' }}
         </span>
-        <div class="sidebar-user">
-          <span class="avatar-dot" aria-hidden="true">研</span>
-          <div class="sidebar-user-meta">
-            <span class="sidebar-user-role">{{ role }}</span>
-          </div>
-          <button type="button" class="btn btn-sm btn-ghost" :disabled="loggingOut" @click="onLogout">
-            退出
-          </button>
-        </div>
+        <UserAvatarMenu />
       </div>
     </aside>
 

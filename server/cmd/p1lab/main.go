@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"yanzhi/server/internal/account"
@@ -27,15 +29,18 @@ import (
 	"yanzhi/server/internal/faq"
 	"yanzhi/server/internal/graph"
 	"yanzhi/server/internal/httpapi"
+	"yanzhi/server/internal/ingest"
 	"yanzhi/server/internal/knowledge"
 	"yanzhi/server/internal/notes"
 	"yanzhi/server/internal/observe"
 	"yanzhi/server/internal/platform/applog"
+	"yanzhi/server/internal/platform/docreader"
 	"yanzhi/server/internal/platform/files"
 	"yanzhi/server/internal/preference"
 	"yanzhi/server/internal/provider"
 	"yanzhi/server/internal/qa"
 	"yanzhi/server/internal/reading"
+	"yanzhi/server/internal/research"
 	"yanzhi/server/internal/retrieval"
 	"yanzhi/server/internal/syncsource"
 	"yanzhi/server/internal/wiki"
@@ -101,6 +106,30 @@ func writeAppErr(w http.ResponseWriter, err error) {
 		"message": "服务暂时不可用",
 		"details": map[string]any{},
 	})
+}
+
+func requireUser(acc *account.Service, r *http.Request) (account.Caller, error) {
+	auth := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if !strings.HasPrefix(auth, prefix) {
+		return account.Caller{}, apperr.New("UNAUTHENTICATED", "未登录或登录已过期")
+	}
+	tok := strings.TrimSpace(strings.TrimPrefix(auth, prefix))
+	u, err := acc.Authenticate(tok)
+	if err != nil {
+		return account.Caller{}, apperr.New("UNAUTHENTICATED", "未登录或登录已过期")
+	}
+	return u, nil
+}
+
+func sanitizeChatModel(s provider.Saved) map[string]any {
+	return map[string]any{
+		"id":         s.ID,
+		"name":       s.Name,
+		"protocol":   s.Protocol,
+		"model_name": s.ModelName,
+		"is_active":  s.IsActive,
+	}
 }
 
 func requireAdmin(acc *account.Service, r *http.Request) error {
@@ -205,6 +234,7 @@ func main() {
 		retrieval.WithQuestionRecaller(memCorpus),
 	)
 	graphMem := graph.NewMemoryStore()
+	graphBrowse := NewMemoryGraphBrowse(kbStore, graphMem)
 	faqSvc := faq.NewService(faq.NewMemoryStore(kbStore), gw)
 	prefSvc := preference.NewService(preference.NewMemoryStore())
 	qaStore := qa.NewMemoryStore(qa.WithAliveCheck(qa.MemoryAliveChecker(kbStore)))
@@ -227,6 +257,16 @@ func main() {
 	obsMem := observe.NewMemoryStore(kbStore, gw)
 	obsSvc := observe.NewService(obsMem)
 	wikiSvc := wiki.NewService(wiki.NewMemoryStore(kbStore), gw)
+	researchSvc := research.NewService(
+		ctx,
+		research.NewMemoryStore(),
+		kbStore,
+		gw,
+		ret,
+		research.WithDocTool(research.MemoryDocTool{KB: kbStore}),
+		research.WithGraphTool(graphBrowse),
+		research.WithWikiTool(wikiSvc),
+	)
 	apikeySvc := apikey.NewService(apikey.NewMemoryStore(), kbStore, ret)
 	syncSvc := syncsource.NewService(syncsource.NewMemoryStore(), kbStore)
 
@@ -241,6 +281,9 @@ func main() {
 		httpapi.WithCitations(citationSvc),
 		httpapi.WithObserve(obsSvc),
 		httpapi.WithWiki(wikiSvc),
+		httpapi.WithGraph(graphBrowse),
+		httpapi.WithGraphRetry(graphBrowse),
+		httpapi.WithResearch(researchSvc),
 		httpapi.WithAPIKeys(apikeySvc),
 		httpapi.WithSyncSources(syncSvc),
 		httpapi.WithPreferences(prefSvc),
@@ -373,6 +416,162 @@ func main() {
 		}
 		gw.ClearRecords()
 		writeJSON(w, http.StatusOK, map[string]any{})
+	})
+	mux.HandleFunc("GET /api/v1/qa/models", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := requireUser(accSvc, r); err != nil {
+			writeAppErr(w, err)
+			return
+		}
+		all := gw.List()
+		chat := make([]provider.Saved, 0, len(all))
+		for _, item := range all {
+			if item.Kind == "chat" {
+				chat = append(chat, item)
+			}
+		}
+		sort.Slice(chat, func(i, j int) bool {
+			return chat[i].ID < chat[j].ID
+		})
+		out := make([]map[string]any, 0, len(chat))
+		for _, item := range chat {
+			out = append(out, sanitizeChatModel(item))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	})
+	mux.HandleFunc("POST /api/v1/qa/models/{id}/activate", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := requireUser(accSvc, r); err != nil {
+			writeAppErr(w, err)
+			return
+		}
+		targetID := r.PathValue("id")
+		foundChat := false
+		for _, item := range gw.List() {
+			if item.ID == targetID && item.Kind == "chat" {
+				foundChat = true
+				break
+			}
+		}
+		if !foundChat {
+			writeAppErr(w, apperr.ErrNotFound)
+			return
+		}
+		saved, err := gw.Activate(targetID)
+		if err != nil {
+			writeAppErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, sanitizeChatModel(saved))
+	})
+	mux.HandleFunc("POST /api/v1/p1/documents/{id}/seed-pages", func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		const prefix = "Bearer "
+		if !strings.HasPrefix(auth, prefix) {
+			writeAppErr(w, apperr.New("UNAUTHENTICATED", "未登录或登录已过期"))
+			return
+		}
+		caller, err := accSvc.Authenticate(strings.TrimSpace(strings.TrimPrefix(auth, prefix)))
+		if err != nil {
+			writeAppErr(w, apperr.New("UNAUTHENTICATED", "未登录或登录已过期"))
+			return
+		}
+		docID := r.PathValue("id")
+		doc, err := kbStore.GetDoc(r.Context(), caller.User.ID, docID)
+		if err != nil {
+			writeAppErr(w, err)
+			return
+		}
+		var req struct {
+			Pages []struct {
+				PageNo int    `json:"page_no"`
+				Text   string `json:"text"`
+			} `json:"pages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Pages) == 0 {
+			writeAppErr(w, apperr.New("VALIDATION_ERROR", "请提供非空的解析页列表"))
+			return
+		}
+		drPages := make([]docreader.Page, 0, len(req.Pages))
+		for idx, p := range req.Pages {
+			pno := p.PageNo
+			if pno <= 0 {
+				pno = idx + 1
+			}
+			txt := strings.TrimSpace(p.Text)
+			if txt == "" {
+				continue
+			}
+			drPages = append(drPages, docreader.Page{
+				PageNo: pno,
+				Blocks: []docreader.Block{{Kind: "paragraph", Text: txt}},
+			})
+		}
+		packedChunks, packedParents := ingest.Pack(drPages, ingest.DefaultConfig())
+		if len(packedChunks) == 0 {
+			writeAppErr(w, apperr.New("VALIDATION_ERROR", "未从解析页切分出有效文本块"))
+			return
+		}
+		memParents := make([]knowledge.MemoryParentChunk, len(packedParents))
+		parentIDs := make([]string, len(packedParents))
+		for i, p := range packedParents {
+			parentIDs[i] = uuid.NewString()
+			memParents[i] = knowledge.MemoryParentChunk{
+				ID:        parentIDs[i],
+				PageStart: p.PageStart,
+				Text:      p.Text,
+			}
+		}
+		memChunks := make([]knowledge.MemoryChunkInput, len(packedChunks))
+		texts := make([]string, len(packedChunks))
+		for i, c := range packedChunks {
+			pid := parentIDs[0]
+			if c.ParentIndex >= 0 && c.ParentIndex < len(parentIDs) {
+				pid = parentIDs[c.ParentIndex]
+			}
+			memChunks[i] = knowledge.MemoryChunkInput{
+				ID:             uuid.NewString(),
+				ParentID:       pid,
+				Kind:           c.Kind,
+				PageStart:      c.PageStart,
+				ParagraphIndex: c.ParagraphIndex,
+				Text:           c.Text,
+				VersionNo:      1,
+			}
+			texts[i] = c.Text
+		}
+		// Compute embeddings in batches when an embedding model is active (graceful lexical fallback otherwise).
+		const batchSize = 32
+		for start := 0; start < len(texts); start += batchSize {
+			end := min(len(texts), start+batchSize)
+			vecs, embErr := gw.Embed(r.Context(), provider.CallMeta{
+				RequestID: "seed-" + docID,
+				UserID:    caller.User.ID,
+			}, texts[start:end])
+			if embErr == nil && len(vecs) == end-start {
+				for j, v := range vecs {
+					memChunks[start+j].Embedding = v
+				}
+			}
+		}
+		gen, _ := gw.ActiveGeneration(r.Context())
+		if gen <= 0 {
+			gen = 1
+		}
+		if err := kbStore.SeedChunks(caller.User.ID, docID, gen, memParents, memChunks); err != nil {
+			writeAppErr(w, err)
+			return
+		}
+		if err := kbStore.SetDocStatus(caller.User.ID, docID, "ready"); err != nil {
+			writeAppErr(w, err)
+			return
+		}
+		entCnt, edgeCnt := graphBrowse.IndexDocument(caller.User.ID, doc.KBID, docID, doc.Title, memChunks)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"document_id":  docID,
+			"chunk_count":  len(memChunks),
+			"parent_count": len(memParents),
+			"graph_nodes":  entCnt,
+			"graph_edges":  edgeCnt,
+		})
 	})
 	mux.Handle("/", base)
 

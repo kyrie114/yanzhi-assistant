@@ -329,6 +329,14 @@ export interface ModelConfig {
   updatedAt?: string;
 }
 
+export interface ChatModelOption {
+  id: string;
+  name: string;
+  protocol: ModelProtocol;
+  modelName: string;
+  isActive: boolean;
+}
+
 export interface ProbeResult {
   result: ProbeStatus;
   message: string;
@@ -1040,6 +1048,24 @@ export function parseModelConfigList(raw: unknown): ModelConfig[] {
   const obj = expectRecord(raw, 'ModelConfigList');
   const items = Array.isArray(obj.items) ? obj.items : [];
   return items.map(parseModelConfig);
+}
+
+export function parseChatModelOption(raw: unknown): ChatModelOption {
+  const obj = expectRecord(raw, 'ChatModelOption');
+  const modelName = optString(obj, 'model_name', '');
+  return {
+    id: optString(obj, 'id', ''),
+    name: optString(obj, 'name', '') || modelName,
+    protocol: parseModelProtocol(obj.protocol),
+    modelName,
+    isActive: optBoolean(obj, 'is_active', false),
+  };
+}
+
+export function parseChatModelOptionList(raw: unknown): ChatModelOption[] {
+  const obj = expectRecord(raw, 'ChatModelOptionList');
+  const items = Array.isArray(obj.items) ? obj.items : [];
+  return items.map(parseChatModelOption);
 }
 
 export function parseProbeResult(raw: unknown): ProbeResult {

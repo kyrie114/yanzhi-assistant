@@ -35,6 +35,8 @@ import {
   parseKBList,
   parseLoginResult,
   parseMessageResult,
+  parseChatModelOption,
+  parseChatModelOptionList,
   parseModelConfig,
   parseModelConfigList,
   parseNoteDraft,
@@ -86,6 +88,7 @@ import {
   type KB,
   type LoginResult,
   type MessageResult,
+  type ChatModelOption,
   type ModelConfig,
   type ModelKind,
   type ModelProtocol,
@@ -729,6 +732,17 @@ function serializeModelWriteBody(input: ModelConfigWriteInput): Record<string, u
 
 export function listModelConfigs(): Promise<ModelConfig[]> {
   return request('/api/v1/admin/model-configs', parseModelConfigList);
+}
+
+export function listQAChatModels(): Promise<ChatModelOption[]> {
+  return request('/api/v1/qa/models', parseChatModelOptionList);
+}
+
+export function activateQAChatModel(id: string): Promise<ChatModelOption> {
+  return request(`/api/v1/qa/models/${encodeURIComponent(id)}/activate`, parseChatModelOption, {
+    method: 'POST',
+    body: {},
+  });
 }
 
 export function createModelConfig(kind: ModelKind, input: ModelConfigWriteInput): Promise<ModelConfig> {
