@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 452" width="980" height="452" font-family='"Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", sans-serif'>
+  <defs>
+    <marker id="arr-ink" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+      <path d="M 1 1.2 L 9 5 L 1 8.8 z" fill="#1C232B"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+      <path d="M 1 1.2 L 9 5 L 1 8.8 z" fill="#1F4E79"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+      <path d="M 1 1.2 L 9 5 L 1 8.8 z" fill="#1E6053"/>
+    </marker>
+    <marker id="arr-terra" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+      <path d="M 1 1.2 L 9 5 L 1 8.8 z" fill="#B3472B"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+      <path d="M 1 1.2 L 9 5 L 1 8.8 z" fill="#9A5D12"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="980" height="452" fill="#FFFFFF"/>
+  
+    <text x="490" y="33" font-size="17.5" font-weight="700" fill="#1C232B" text-anchor="middle">两种核心体系结构方案对比</text>
+
+    <!-- Left: Direct Coupling -->
+    <rect x="26" y="56" width="446" height="260" rx="12" fill="#FAF9F5" stroke="#E2B3A4" stroke-width="1.5"/>
+    <path d="M 38 56 L 460 56 Q 472 56 472 68 L 472 68 L 26 68 Q 26 56 38 56 Z" fill="#C46A52"/>
+    <text x="249" y="94" font-size="14.5" font-weight="700" fill="#9A3D24" text-anchor="middle">方案一：业务模块直接依赖具体 LLM</text>
+    <text x="249" y="114" font-size="11.5" font-weight="400" fill="#4E5B66" text-anchor="middle">紧耦合直连 · 变更扩散 · 故障穿透</text>
+
+    <rect x="58" y="136" width="114" height="38" rx="7" fill="#FFFFFF" stroke="#CBD2D9" stroke-width="1.4"/>
+    <text x="115" y="159" font-size="12" font-weight="600" fill="#1C232B" text-anchor="middle">问答业务模块</text>
+    <rect x="192" y="136" width="114" height="38" rx="7" fill="#FFFFFF" stroke="#CBD2D9" stroke-width="1.4"/>
+    <text x="249" y="159" font-size="12" font-weight="600" fill="#1C232B" text-anchor="middle">检索业务模块</text>
+    <rect x="326" y="136" width="114" height="38" rx="7" fill="#FFFFFF" stroke="#CBD2D9" stroke-width="1.4"/>
+    <text x="383" y="159" font-size="12" font-weight="600" fill="#1C232B" text-anchor="middle">笔记摘要模块</text>
+
+    <!-- Tangled thick arrows -->
+    <line x1="115" y1="174" x2="146" y2="234" stroke="#B3472B" stroke-width="1.8" marker-end="url(#arr-terra)"/>
+    <line x1="115" y1="174" x2="318" y2="234" stroke="#B3472B" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arr-terra)"/>
+    <line x1="249" y1="174" x2="176" y2="234" stroke="#B3472B" stroke-width="1.8" marker-end="url(#arr-terra)"/>
+    <line x1="383" y1="174" x2="350" y2="234" stroke="#B3472B" stroke-width="1.8" marker-end="url(#arr-terra)"/>
+    <rect x="170" y="195" width="158" height="20" rx="4" fill="#FFFFFF" stroke="#E2B3A4" stroke-width="0.9"/>
+    <text x="249" y="209" font-size="10.6" font-weight="600" fill="#9A3D24" text-anchor="middle">硬编码厂商地址与协议头</text>
+
+    <rect x="68" y="238" width="166" height="40" rx="7" fill="#FBF1ED" stroke="#C46A52" stroke-width="1.5"/>
+    <text x="151" y="262" font-size="12" font-weight="600" fill="#9A3D24" text-anchor="middle">具体大模型接口甲</text>
+    <rect x="264" y="238" width="166" height="40" rx="7" fill="#FBF1ED" stroke="#C46A52" stroke-width="1.5"/>
+    <text x="347" y="262" font-size="12" font-weight="600" fill="#9A3D24" text-anchor="middle">具体大模型接口乙</text>
+
+    <text x="249" y="300" font-size="11" font-weight="400" fill="#9A3D24" text-anchor="middle">无统一超时、降级与隔离边界，上游故障直接波及业务层</text>
+
+    <!-- Right: Independent LLM Adapter / Service -->
+    <rect x="508" y="56" width="446" height="260" rx="12" fill="#EEF3F8" stroke="#1F4E79" stroke-width="2"/>
+    <path d="M 520 56 L 942 56 Q 954 56 954 68 L 954 68 L 508 68 Q 508 56 520 56 Z" fill="#1F4E79"/>
+    <text x="731" y="94" font-size="14.5" font-weight="700" fill="#1F4E79" text-anchor="middle">方案二：独立 LLM Adapter / Service 架构</text>
+    <text x="731" y="114" font-size="11.5" font-weight="600" fill="#1E6053" text-anchor="middle">依赖倒置 · 热切换 · 故障隔离边界清晰</text>
+
+    <rect x="540" y="136" width="114" height="34" rx="7" fill="#FFFFFF" stroke="#4A8B7C" stroke-width="1.4"/>
+    <text x="597" y="157" font-size="12" font-weight="600" fill="#1E6053" text-anchor="middle">问答业务模块</text>
+    <rect x="674" y="136" width="114" height="34" rx="7" fill="#FFFFFF" stroke="#4A8B7C" stroke-width="1.4"/>
+    <text x="731" y="157" font-size="12" font-weight="600" fill="#1E6053" text-anchor="middle">检索业务模块</text>
+    <rect x="808" y="136" width="114" height="34" rx="7" fill="#FFFFFF" stroke="#4A8B7C" stroke-width="1.4"/>
+    <text x="865" y="157" font-size="12" font-weight="600" fill="#1E6053" text-anchor="middle">笔记摘要模块</text>
+
+    <line x1="597" y1="170" x2="658" y2="195" stroke="#1F4E79" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+    <line x1="731" y1="170" x2="731" y2="195" stroke="#1F4E79" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+    <line x1="865" y1="170" x2="804" y2="195" stroke="#1F4E79" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+    <rect x="546" y="198" width="370" height="38" rx="7" fill="#1F4E79" stroke="#1F4E79" stroke-width="1.2"/>
+    <text x="731" y="221" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">统一模型适配器网关 · 超时 · 降级 · 热切换 · 故障隔离</text>
+
+    <line x1="658" y1="236" x2="633" y2="252" stroke="#1F4E79" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+    <line x1="804" y1="236" x2="829" y2="252" stroke="#1F4E79" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+    <rect x="550" y="255" width="166" height="26" rx="5" fill="#FFFFFF" stroke="#6E95B8" stroke-width="1.3"/>
+    <text x="633" y="272" font-size="10.6" font-weight="600" fill="#1F4E79" text-anchor="middle">OpenAI 兼容 / Mock LLM</text>
+    <rect x="746" y="255" width="166" height="26" rx="5" fill="#FFFFFF" stroke="#6E95B8" stroke-width="1.3"/>
+    <text x="829" y="272" font-size="10.6" font-weight="600" fill="#1F4E79" text-anchor="middle">Anthropic / Gemini / Ollama</text>
+
+    <text x="731" y="300" font-size="11" font-weight="600" fill="#1E6053" text-anchor="middle">上层业务零协议依赖，支持不重启切换与友好降级</text>
+
+    <!-- Bottom 3-attribute comparison strip -->
+    <rect x="26" y="336" width="928" height="96" rx="10" fill="#FFFFFF" stroke="#B7B0A1" stroke-width="1.2"/>
+    <line x1="26" y1="366" x2="954" y2="366" stroke="#B7B0A1" stroke-width="1"/>
+    <line x1="176" y1="336" x2="176" y2="432" stroke="#D8D3C7" stroke-width="1"/>
+    <line x1="565" y1="336" x2="565" y2="432" stroke="#D8D3C7" stroke-width="1"/>
+
+    <rect x="27" y="337" width="926" height="29" rx="9" fill="#F3F1EA"/>
+    <text x="101" y="356" font-size="11.8" font-weight="700" fill="#1C232B" text-anchor="middle">核心比较维度</text>
+    <text x="370" y="356" font-size="11.8" font-weight="700" fill="#9A3D24" text-anchor="middle">业务模块直接依赖具体 LLM</text>
+    <text x="760" y="356" font-size="11.8" font-weight="700" fill="#1F4E79" text-anchor="middle">独立 LLM Adapter / Service 架构</text>
+
+    <text x="101" y="386" font-size="11.5" font-weight="700" fill="#1C232B" text-anchor="middle">可修改性</text>
+    <text x="370" y="386" font-size="11.2" font-weight="400" fill="#4E5B66" text-anchor="middle">更换模型需修改多个业务模块并重新编译</text>
+    <text x="760" y="386" font-size="11.2" font-weight="600" fill="#1E6053" text-anchor="middle">业务零修改、服务零重启，毫秒级跨协议热切换</text>
+
+    <text x="101" y="405" font-size="11.5" font-weight="700" fill="#1C232B" text-anchor="middle">可用性</text>
+    <text x="370" y="405" font-size="11.2" font-weight="400" fill="#4E5B66" text-anchor="middle">超时与重试策略分散，易长时挂死或错误透传</text>
+    <text x="760" y="405" font-size="11.2" font-weight="600" fill="#1E6053" text-anchor="middle">统一有界超时、向量降级回退与友好中文失败提示</text>
+
+    <text x="101" y="424" font-size="11.5" font-weight="700" fill="#1C232B" text-anchor="middle">故障隔离</text>
+    <text x="370" y="424" font-size="11.2" font-weight="400" fill="#4E5B66" text-anchor="middle">外部模型异常易波及资料浏览与出处展示</text>
+    <text x="760" y="424" font-size="11.2" font-weight="600" fill="#1E6053" text-anchor="middle">依据先推与常见问答旁路，非模型业务 100% 独立可用</text>
+  
+</svg>
