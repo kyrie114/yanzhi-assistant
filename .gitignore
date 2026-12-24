@@ -5,8 +5,6 @@ homework/*
 !homework/agent-development-log-fr02-fr03-fr05.md
 !homework/trajectory.md
 !homework/trajectory.png
-!homework/p1-ai-ta-architecture/
-!homework/p1-ai-ta-architecture/**
 tools/
 reference/
 
