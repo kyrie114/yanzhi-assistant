@@ -8,6 +8,7 @@
 homework/p1-ai-ta-architecture/
 ├── design-report.md                  # 大作业设计报告正文（GB856T-88 + GB8567-88）
 ├── design-report.pdf                 # A4 排版电子版设计报告（>= 20 页）
+├── design-report.docx                # A4 排版 Word 版设计报告（含官方封面与自评表）
 ├── presentation-outline.md           # 9 页现场答辩 PPT 大纲
 ├── README.md                         # 本说明文件
 ├── experiments/
@@ -28,7 +29,8 @@ homework/p1-ai-ta-architecture/
 └── scripts/
     ├── run-p1-experiments.mjs        # 启动靶场、执行 8 场景实验并截取 6 张 UI 图
     ├── generate-figures.mjs          # 生成 4 张架构 SVG 与 2 张实验数据图 SVG
-    └── build-report-pdf.mjs          # 将报告渲染为自包含 A4 PDF
+    ├── build-report-pdf.mjs          # 将报告渲染为自包含 A4 PDF
+    └── build-report-docx.mjs         # 将报告渲染为自包含 A4 DOCX
 ```
 
 关联的零数据库可运行模型源码位于：
@@ -64,8 +66,9 @@ node homework/p1-ai-ta-architecture/scripts/run-p1-experiments.mjs
 # 3. 基于 results.json 生成架构图与数据图表 SVG（fig01-fig04, fig11-fig12）
 node homework/p1-ai-ta-architecture/scripts/generate-figures.mjs
 
-# 4. 将 design-report.md 编译为自包含 A4 PDF
+# 4. 将 design-report.md 编译为自包含 A4 PDF 与 DOCX
 node homework/p1-ai-ta-architecture/scripts/build-report-pdf.mjs
+node homework/p1-ai-ta-architecture/scripts/build-report-docx.mjs
 ```
 
 ## 手动启动零数据库演示环境
@@ -111,7 +114,7 @@ npm.cmd run dev -- --host 127.0.0.1 --port 5173
 
 ## 范围说明
 
-- 本次 P1 实验代码严格收敛在 `server/cmd/p1lab/` 与 `homework/p1-ai-ta-architecture/`，未修改 `server/internal/**` 或 `frontend/src/**` 生产源码。
+- 本次 P1 实验代码严格收敛在 `server/cmd/p1lab/` 与 `homework/p1-ai-ta-architecture/`，未修改 `server/internal/**` 后端核心业务包源码。
 - `P1_REAL_LLM_API_KEY`（可选）：仅在实验脚本 `run-p1-experiments.mjs` 中读取，用于接入真实主云端 LLM（默认 DeepSeek `https://api.deepseek.com/v1`、`deepseek-chat`，可通过 `P1_REAL_LLM_BASE_URL` / `P1_REAL_LLM_MODEL` / `P1_REAL_LLM_NAME` 覆盖）；留空则使用本地 Mock 服务。
 - `P1_REAL_ALT_API_KEY`（可选）：用于接入真实异构备选云端 LLM（默认小米 MiMo `anthropic` 协议、`https://api.xiaomimimo.com/anthropic`、`mimo-v2.6-flash`，可通过 `P1_REAL_ALT_PROTOCOL` / `P1_REAL_ALT_BASE_URL` / `P1_REAL_ALT_MODEL` / `P1_REAL_ALT_NAME` 覆盖）。
 - 所有实验数据与 UI 截图均来自真实运行，未使用虚构数字或伪造截图。

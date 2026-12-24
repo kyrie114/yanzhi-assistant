@@ -237,16 +237,19 @@ function tableXml(header, rows, options = {}) {
   return `<w:tbl>${tblPr}${grid}${headRow}${bodyRows}</w:tbl>`;
 }
 
-function imageDrawingXml(rId, idNum, widthPx, heightPx, name) {
-  // Fit cleanly within 15.6 cm wide x 10.6 cm tall
-  const maxW = 15.6 / 2.54 * 914400; // EMUs
-  const maxH = 10.6 / 2.54 * 914400;
+function imageDrawingXml(rId, idNum, widthPx, heightPx, name, opts = {}) {
+  // Fit cleanly within 15.6 cm wide x 10.6 cm tall (or custom cap for cover crest)
+  const maxW = (opts.maxWCm ?? 15.6) / 2.54 * 914400; // EMUs
+  const maxH = (opts.maxHCm ?? 10.6) / 2.54 * 914400;
   let cx = widthPx * 9525;
   let cy = heightPx * 9525;
-  const scale = Math.min(maxW / cx, maxH / cy, 1);
+  const scale = opts.fitToBox
+    ? Math.min(maxW / cx, maxH / cy)
+    : Math.min(maxW / cx, maxH / cy, 1);
   cx = Math.round(cx * scale);
   cy = Math.round(cy * scale);
-  return `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="60"/><w:keepNext/></w:pPr><w:r><w:drawing>
+  const pSpacing = opts.pSpacing ?? '<w:spacing w:before="120" w:after="60"/><w:keepNext/>';
+  return `<w:p><w:pPr><w:jc w:val="center"/>${pSpacing}</w:pPr><w:r><w:drawing>
     <wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
       <wp:extent cx="${cx}" cy="${cy}"/>
       <wp:docPr id="${idNum}" name="${xmlEsc(name)}"/>
@@ -320,31 +323,54 @@ function registerImage(src) {
   return item;
 }
 
-// Build Cover Page XML (classic Chinese academic Word cover)
+// Build Cover Page XML (Official Hainan University template, single page)
+const crestImg = registerImage('figures/hnu-crest.png');
+const gradeBoxTable = `<w:tbl>
+  <w:tblPr>
+    <w:tblW w:w="5100" w:type="dxa"/><w:jc w:val="right"/>
+    <w:tblBorders>
+      <w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/>
+      <w:left w:val="single" w:sz="6" w:space="0" w:color="000000"/>
+      <w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/>
+      <w:right w:val="single" w:sz="6" w:space="0" w:color="000000"/>
+      <w:insideH w:val="single" w:sz="6" w:space="0" w:color="000000"/>
+      <w:insideV w:val="single" w:sz="6" w:space="0" w:color="000000"/>
+    </w:tblBorders>
+    <w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>
+  </w:tblPr>
+  <w:tblGrid><w:gridCol w:w="1700"/><w:gridCol w:w="1700"/><w:gridCol w:w="1700"/></w:tblGrid>
+  <w:tr><w:trPr><w:trHeight w:val="400" w:hRule="atLeast"/><w:cantSplit/></w:trPr>
+    ${['评阅教师', '设计成绩', '评阅日期'].map((h) => `<w:tc><w:tcPr><w:tcW w:w="1700" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${pXml(runsXml(h, { font: 'SimSun', sz: 21 }), '<w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/>')}</w:tc>`).join('')}
+  </w:tr>
+  <w:tr><w:trPr><w:trHeight w:val="560" w:hRule="atLeast"/><w:cantSplit/></w:trPr>
+    ${[0, 1, 2].map(() => `<w:tc><w:tcPr><w:tcW w:w="1700" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${pXml('', '<w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/>')}</w:tc>`).join('')}
+  </w:tr>
+</w:tbl>`;
+
 const coverParas = [
-  pXml('', '<w:spacing w:before="1400" w:after="200"/>'),
-  pXml(runsXml('《软件体系结构》课程大作业', { font: 'SimHei', sz: 40, bold: true }), '<w:jc w:val="center"/><w:spacing w:after="600"/>'),
-  pXml(runsXml('系 统 设 计 报 告', { font: 'SimSun', sz: 32 }), '<w:jc w:val="center"/><w:spacing w:after="500"/>'),
-  pXml(runsXml('面向课程资料的 AI 助教：', { font: 'SimHei', sz: 48, bold: true }), '<w:jc w:val="center"/><w:spacing w:line="420" w:lineRule="auto" w:after="80"/>'),
-  pXml(runsXml('可替换 LLM 与故障降级', { font: 'SimHei', sz: 48, bold: true }), '<w:jc w:val="center"/><w:spacing w:line="420" w:lineRule="auto" w:after="1600"/>'),
+  pXml(runsXml('海南大学计算机科学与技术学院', { font: 'SimHei', sz: 44, bold: true }), '<w:jc w:val="center"/><w:spacing w:before="420" w:after="220"/>'),
+  pXml(runsXml('《软件体系结构》', { font: 'SimHei', sz: 44, bold: true }), '<w:jc w:val="center"/><w:spacing w:before="0" w:after="180"/>'),
+  pXml(runsXml('课程大作业报告', { font: 'SimHei', sz: 44, bold: true }), '<w:jc w:val="center"/><w:spacing w:before="0" w:after="260"/>'),
+  imageDrawingXml(crestImg.rId, crestImg.idNum, crestImg.w, crestImg.h, '海南大学校徽', { maxWCm: 3.4, maxHCm: 4.1, fitToBox: true, pSpacing: '<w:spacing w:before="80" w:after="420"/>' }),
 ];
 
 const infoRows = [
-  ['课程名称', '软件体系结构'],
-  ['团队成员', '陆顺鑫（26210812000010）\nSalami Moses Victor（26550854040004）'],
-  ['专业班级', '计算机科学与技术'],
-  ['队　　长', '陆顺鑫'],
+  ['班　　级：', '26级硕士计算机科学与技术'],
+  ['成　　员：', '陆顺鑫（26210812000010，队长）'],
+  ['', 'Salami Moses Victor（26550854040004）'],
+  ['指导老师：', '张雨'],
+  ['完成日期：', '2026年12月24日'],
 ];
 const coverTable = `<w:tbl>
   <w:tblPr>
-    <w:tblW w:w="7200" w:type="dxa"/><w:jc w:val="center"/>
+    <w:tblW w:w="7600" w:type="dxa"/><w:jc w:val="center"/>
     <w:tblBorders><w:top w:val="none"/><w:bottom w:val="none"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders>
-    <w:tblCellMar><w:top w:w="100" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>
+    <w:tblCellMar><w:top w:w="90" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>
   </w:tblPr>
-  <w:tblGrid><w:gridCol w:w="2100"/><w:gridCol w:w="5100"/></w:tblGrid>
-  ${infoRows.map(([k, v]) => `<w:tr>
-    <w:tc><w:tcPr><w:tcW w:w="2100" w:type="dxa"/></w:tcPr>${pXml(runsXml(k, { font: 'SimHei', sz: 28 }), '<w:jc w:val="right"/>')}</w:tc>
-    <w:tc><w:tcPr><w:tcW w:w="5100" w:type="dxa"/><w:tcBorders><w:bottom w:val="single" w:sz="8" w:space="0" w:color="000000"/></w:tcBorders></w:tcPr>${v.split('\n').map((line) => pXml(runsXml(line, { font: 'SimSun', sz: 26 }), '<w:jc w:val="center"/>')).join('')}</w:tc>
+  <w:tblGrid><w:gridCol w:w="2100"/><w:gridCol w:w="5500"/></w:tblGrid>
+  ${infoRows.map(([k, v]) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>
+    <w:tc><w:tcPr><w:tcW w:w="2100" w:type="dxa"/><w:vAlign w:val="bottom"/></w:tcPr>${pXml(runsXml(k, { font: 'SimHei', sz: 28, bold: true }), '<w:jc w:val="right"/><w:spacing w:before="0" w:after="0" w:line="300" w:lineRule="auto"/>')}</w:tc>
+    <w:tc><w:tcPr><w:tcW w:w="5500" w:type="dxa"/><w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders><w:vAlign w:val="bottom"/></w:tcPr>${pXml(runsXml(v, { font: 'SimSun', sz: 28 }), '<w:jc w:val="center"/><w:spacing w:before="0" w:after="0" w:line="300" w:lineRule="auto"/>')}</w:tc>
   </w:tr>`).join('')}
 </w:tbl>`;
 
@@ -528,10 +554,9 @@ const sectPrBody = `<w:sectPr>
 const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <w:body>
+    ${gradeBoxTable}
     ${coverParas.join('\n    ')}
     ${coverTable}
-    ${pXml('', '<w:spacing w:before="1500" w:after="0"/>')}
-    ${pXml(runsXml('2026 年 12 月', { font: 'SimSun', sz: 26 }), '<w:jc w:val="center"/>')}
     ${pageBreakXml()}
     ${tocParas.join('\n    ')}
     <w:p><w:pPr>${sectPrFront}</w:pPr></w:p>

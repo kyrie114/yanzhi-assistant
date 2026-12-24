@@ -523,3 +523,14 @@ Fuchß 等人（ICSA 2025，DOI：10.1109/ICSA65012.2025.00011）探讨了利用
 5. Speth S, Müller E, Meissner N, Krieger N, Becker S. Supporting Architecture-Level Resilience Analysis with an Integrated Chaos and Load Experimentation Framework[C]// *2026 IEEE 23rd International Conference on Software Architecture (ICSA)*. IEEE, 2026. https://aet.cit.tum.de/research/publications/speth2026ceres.pdf.
 6. Bakhtin A, Esposito M, Lenarduzzi V, Taibi D. Network Centrality as a New Perspective on Microservice Architecture[C]// *2025 IEEE 22nd International Conference on Software Architecture (ICSA)*. IEEE, 2025. https://arxiv.org/abs/2501.13520.
 7. Fuchß D, Liu H, Hey T, Keim J, Koziolek A. Enabling Architecture Traceability by LLM-based Architecture Component Name Extraction[C]// *2025 IEEE 22nd International Conference on Software Architecture (ICSA)*. IEEE, 2025. DOI: 10.1109/ICSA65012.2025.00011.
+
+## 4.4 自评成绩
+
+依据《软件体系结构》课程大作业任务书要求，本组由队长综合各成员在需求分析、架构设计、模型实现、实验评估、报告撰写及答辩准备中的实际贡献，按 A、B、C、D、E 五级制（每组最多 1 名 A 级、最多 2 名 B 级）给出团队成员自评成绩与说明，如表 4-3 所示。
+
+表 4-3 团队成员自评成绩表
+
+| 姓名 | 学号 | 承担任务 | 主要贡献 | 自评等级 |
+| --- | --- | --- | --- | --- |
+| 陆顺鑫（队长） | 26210812000010 | 架构设计、原型实现、实验评估、报告撰写 | 负责需求建模、核心体系结构设计与原型实现、九类场景实证实验、架构图绘制及设计报告主体撰写 | A |
+| Salami Moses Victor | 26550854040004 | 报告复核、文档完善与答辩准备 | 参与体系结构方案复核、设计报告完整性核验及课程答辩汇报准备 | B |

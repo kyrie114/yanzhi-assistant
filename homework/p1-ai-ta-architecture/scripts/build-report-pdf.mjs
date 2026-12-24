@@ -232,19 +232,37 @@ function parsePureMarkdown(md) {
 }
 
 function buildCoverHtml() {
+  const crestPath = path.join(LAB_DIR, 'figures', 'hnu-crest.png');
+  if (!fs.existsSync(crestPath)) {
+    throw new Error(`Missing Hainan University crest image: ${crestPath}`);
+  }
+  const crestB64 = fs.readFileSync(crestPath).toString('base64');
   return `<section class="cover-page">
-  <div class="cover-top">
-    <p class="cover-course">《软件体系结构》课程大作业</p>
-    <p class="cover-doc-type">系统设计报告</p>
-    <p class="cover-title">面向课程资料的 AI 助教：<br/>可替换 LLM 与故障降级</p>
+  <div class="cover-grade-row">
+    <table class="cover-grade-box">
+      <thead>
+        <tr><th>评阅教师</th><th>设计成绩</th><th>评阅日期</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="cover-center">
+    <p class="cover-school">海南大学计算机科学与技术学院</p>
+    <p class="cover-course">《软件体系结构》</p>
+    <p class="cover-doc-type">课程大作业报告</p>
+    <div class="cover-crest-wrap">
+      <img class="cover-crest" src="data:image/png;base64,${crestB64}" alt="海南大学校徽"/>
+    </div>
   </div>
   <table class="cover-info">
-    <tr><td class="k">课程名称</td><td class="v">软件体系结构</td></tr>
-    <tr><td class="k">团队成员</td><td class="v">陆顺鑫（26210812000010）<br/>Salami Moses Victor（26550854040004）</td></tr>
-    <tr><td class="k">专业班级</td><td class="v">计算机科学与技术</td></tr>
-    <tr><td class="k">队　　长</td><td class="v">陆顺鑫</td></tr>
+    <tr><td class="k">班　　级：</td><td class="v">26级硕士计算机科学与技术</td></tr>
+    <tr><td class="k">成　　员：</td><td class="v">陆顺鑫（26210812000010，队长）</td></tr>
+    <tr><td class="k"></td><td class="v">Salami Moses Victor（26550854040004）</td></tr>
+    <tr><td class="k">指导老师：</td><td class="v">张雨</td></tr>
+    <tr><td class="k">完成日期：</td><td class="v">2026年12月24日</td></tr>
   </table>
-  <p class="cover-date">2026 年 12 月</p>
 </section>`;
 }
 
@@ -288,11 +306,11 @@ function wrapHtml(coverHtml, tocHtml, bodyHtml) {
     line-height: 1.56;
   }
 
-  /* Cover Page - Classic Chinese Academic Word Style */
+  /* Cover Page - Official Hainan University Template */
   .cover-page {
     width: 210mm;
     height: 296mm;
-    padding: 42mm 28mm 34mm 28mm;
+    padding: 20mm 22mm 24mm 22mm;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -301,67 +319,101 @@ function wrapHtml(coverHtml, tocHtml, bodyHtml) {
     break-after: page;
     overflow: hidden;
   }
-  .cover-top {
+  .cover-grade-row {
+    width: 100%;
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 4mm;
+  }
+  .cover-grade-box {
+    width: 90mm;
+    border-collapse: collapse;
+    font-family: "SimSun", "宋体", serif;
+    font-size: 10.5pt;
+    color: #000000;
+  }
+  .cover-grade-box th,
+  .cover-grade-box td {
+    width: 30mm;
+    border: 0.8pt solid #000000;
+    text-align: center;
+    vertical-align: middle;
+    font-weight: 400;
+  }
+  .cover-grade-box th {
+    height: 8.5mm;
+    padding: 1.5mm 2mm;
+  }
+  .cover-grade-box td {
+    height: 11.5mm;
+    padding: 2mm;
+  }
+  .cover-center {
     text-align: center;
     width: 100%;
+    margin: 2mm 0 4mm 0;
+  }
+  .cover-school {
+    margin: 0 0 9mm 0;
+    font-family: "SimHei", "黑体", sans-serif;
+    font-size: 22pt;
+    font-weight: 700;
+    color: #000000;
+    letter-spacing: 1px;
   }
   .cover-course {
-    margin: 0 0 18mm 0;
+    margin: 0 0 8mm 0;
     font-family: "SimHei", "黑体", sans-serif;
-    font-size: 20pt;
+    font-size: 22pt;
     font-weight: 700;
     color: #000000;
     letter-spacing: 2px;
   }
   .cover-doc-type {
-    margin: 0 0 14mm 0;
-    font-family: "SimSun", "宋体", serif;
-    font-size: 16pt;
-    letter-spacing: 8px;
+    margin: 0 0 11mm 0;
+    font-family: "SimHei", "黑体", sans-serif;
+    font-size: 22pt;
+    font-weight: 700;
+    letter-spacing: 2px;
     color: #000000;
   }
-  .cover-title {
-    margin: 0;
-    font-family: "Times New Roman", "SimHei", "黑体", sans-serif;
-    font-size: 24pt;
-    font-weight: 700;
-    line-height: 1.45;
-    color: #000000;
+  .cover-crest-wrap {
+    margin: 4mm auto 4mm auto;
     text-align: center;
   }
+  .cover-crest {
+    width: 36mm;
+    height: auto;
+    display: inline-block;
+  }
   .cover-info {
-    width: 128mm;
+    width: 138mm;
     border-collapse: collapse;
-    margin: 0 auto;
+    margin: 0 auto 8mm auto;
     font-family: "Times New Roman", "SimSun", "宋体", serif;
     font-size: 14pt;
   }
   .cover-info td {
-    padding: 7px 6px;
+    padding: 11px 4px 3px 4px;
     border: none;
     color: #000000;
     vertical-align: bottom;
+    line-height: 1.45;
   }
   .cover-info td.k {
     width: 34mm;
     text-align: right;
-    padding-right: 12px;
+    padding-right: 6px;
     font-family: "SimHei", "黑体", sans-serif;
-    font-weight: 400;
+    font-weight: 700;
     white-space: nowrap;
   }
   .cover-info td.v {
     text-align: center;
-    border-bottom: 1px solid #000000;
-    padding-bottom: 4px;
-  }
-  .cover-date {
-    margin: 0;
+    border-bottom: 1pt solid #000000;
+    padding-bottom: 3px;
     font-family: "Times New Roman", "SimSun", "宋体", serif;
-    font-size: 13pt;
-    color: #000000;
-    text-align: center;
-    letter-spacing: 1px;
+    font-weight: 400;
   }
 
   /* Word-Style TOC Page */
