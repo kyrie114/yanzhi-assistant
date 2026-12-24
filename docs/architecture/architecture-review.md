@@ -7,7 +7,7 @@
 | 需求基线 | [requirements.md](../requirements/requirements.md) 1.1 |
 | 修订 | v0.2 按需求 1.0 重审全部结论。v0.2.2 追加 S-53、R-39，不改已有行的结论。完整修订记录见 [architecture.md](architecture.md) |
 | 关联文档 | [architecture.md](architecture.md)、[api-design.md](api-design.md)、[data-design.md](data-design.md)、[module-design.md](module-design.md)、[ADR-001.md](ADR-001.md) |
-| 参与成员 | 待本人填写 |
+| 参与成员 | 陆顺鑫，黎钟炳，刘浩楠，刘子榕 |
 
 ## 1 这份记录记什么
 

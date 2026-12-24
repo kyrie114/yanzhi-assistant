@@ -8,7 +8,7 @@
 | 仓库 | `github.com/kyrie114/yanzhi-assistant` |
 | 代码位置 | `server/internal/account`、`server/internal/httpapi` |
 | 测试 | `go test ./...`、`go vet ./...`，均通过 |
-| 参与成员 | 待本人填写 |
+| 参与成员 | 陆顺鑫，黎钟炳，刘浩楠，刘子榕 |
 | 编码代理 | 本会话的编码代理。本机没有 Codex CLI，因此没有调用 Codex |
 
 轨迹图见 [trajectory.md](trajectory.md) 和 [trajectory.png](trajectory.png)。

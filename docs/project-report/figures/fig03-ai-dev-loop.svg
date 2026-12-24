@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="960" height="280" font-family="Microsoft YaHei, SimHei, sans-serif">
+  <defs>
+    <marker id="lp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 z" fill="#475569"/>
+    </marker>
+    <marker id="lp-back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 z" fill="#B45309"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="280" rx="12" fill="#F8FAFC"/>
+  <rect x="14" y="14" width="932" height="252" rx="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="480" y="42" text-anchor="middle" font-size="16" font-weight="700" fill="#0F172A">人机协同工程开发与验证闭环</text>
+  <text x="480" y="62" text-anchor="middle" font-size="11.2" fill="#64748B">AI 编码代理加速起草与实现 · 人工审校把控边界与裁决 · 真实环境验证收敛</text>
+
+  <!-- Step 1 -->
+  <rect x="38" y="88" width="194" height="114" rx="10" fill="#EFF6FF" stroke="#2B5B84" stroke-width="1.5"/>
+  <circle cx="64" cy="112" r="13" fill="#2B5B84"/>
+  <text x="64" y="116" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">1</text>
+  <text x="86" y="117" font-size="13" font-weight="700" fill="#1E3A5F">需求澄清与基线</text>
+  <text x="54" y="145" font-size="10.8" fill="#334155">· 多轮问答消除歧义</text>
+  <text x="54" y="165" font-size="10.8" fill="#334155">· 固化 29 项 FR 与 30 组 AC</text>
+  <text x="54" y="185" font-size="10.8" fill="#334155">· 开放问题显式登记</text>
+
+  <!-- Step 2 -->
+  <rect x="268" y="88" width="194" height="114" rx="10" fill="#F5F3FF" stroke="#6D28D9" stroke-width="1.5"/>
+  <circle cx="294" cy="112" r="13" fill="#6D28D9"/>
+  <text x="294" y="116" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">2</text>
+  <text x="316" y="117" font-size="13" font-weight="700" fill="#4C1D95">架构评审与裁决</text>
+  <text x="284" y="145" font-size="10.8" fill="#334155">· 92 条建议逐条人工审校</text>
+  <text x="284" y="165" font-size="10.8" fill="#334155">· 采纳 52 · 拒绝 33 · 改判 4</text>
+  <text x="284" y="185" font-size="10.8" fill="#334155">· 形成 ADR-001 边界决策</text>
+
+  <!-- Step 3 -->
+  <rect x="498" y="88" width="194" height="114" rx="10" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1.5"/>
+  <circle cx="524" cy="112" r="13" fill="#2D6A4F"/>
+  <text x="524" y="116" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">3</text>
+  <text x="546" y="117" font-size="13" font-weight="700" fill="#14532D">切片实现与 UI 迭代</text>
+  <text x="514" y="145" font-size="10.8" fill="#334155">· 123 次真实 Git 演进提交</text>
+  <text x="514" y="165" font-size="10.8" fill="#334155">· 多轮视觉重构与组件拆解</text>
+  <text x="514" y="185" font-size="10.8" fill="#334155">· 多协议适配热切换扩展</text>
+
+  <!-- Step 4 -->
+  <rect x="728" y="88" width="194" height="114" rx="10" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <circle cx="754" cy="112" r="13" fill="#B45309"/>
+  <text x="754" y="116" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">4</text>
+  <text x="776" y="117" font-size="13" font-weight="700" fill="#78350F">真实环境验错收口</text>
+  <text x="744" y="145" font-size="10.8" fill="#334155">· 40 个 Go 包真实 PG 全绿</text>
+  <text x="744" y="165" font-size="10.8" fill="#334155">· 暴露并修复 40P01 死锁</text>
+  <text x="744" y="185" font-size="10.8" fill="#334155">· 30/30 页码签收与压测</text>
+
+  <line x1="232" y1="145" x2="265" y2="145" stroke="#475569" stroke-width="1.8" marker-end="url(#lp)"/>
+  <line x1="462" y1="145" x2="495" y2="145" stroke="#475569" stroke-width="1.8" marker-end="url(#lp)"/>
+  <line x1="692" y1="145" x2="725" y2="145" stroke="#475569" stroke-width="1.8" marker-end="url(#lp)"/>
+
+  <!-- Feedback loop -->
+  <path d="M 825 202 L 825 232 L 595 232 L 595 205" fill="none" stroke="#B45309" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#lp-back)"/>
+  <rect x="640" y="218" width="140" height="24" rx="12" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
+  <text x="710" y="234" text-anchor="middle" font-size="10.2" font-weight="600" fill="#92400E">缺陷定位 → 定向修复</text>
+
+  <path d="M 595 232 L 365 232 L 365 205" fill="none" stroke="#6D28D9" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#lp-back)"/>
+  <rect x="412" y="218" width="136" height="24" rx="12" fill="#EDE9FE" stroke="#A78BFA" stroke-width="1"/>
+  <text x="480" y="234" text-anchor="middle" font-size="10.2" font-weight="600" fill="#5B21B6">边界修订 → 更新矩阵</text>
+</svg>

@@ -163,3 +163,10 @@ npm run build
   - 不启动 PDF/图谱后台 worker（但支持手工文本导入、FAQ 匹配问答、外部检索 Key 关键词召回、来源同步、回答反馈及偏好管理等内存态功能）。
   - 未挂载模型配置（`/api/v1/admin/model-configs*`）、知识图谱（`/api/v1/graph*`、`/api/v1/documents/*/graph*`）与推荐问题（`/api/v1/*/suggested-questions`）路由（后端返回 `404`，前端界面会降级提示或隐藏，不误报错误）。
   - 完整向量化、扫描件 OCR、图谱抽取与持久化能力请使用 Docker Compose 或 PostgreSQL 模式。
+
+## 项目文档索引
+
+- 课程项目总报告：[Markdown](docs/project-report/project-report.md) · [Word](docs/project-report/project-report.docx) · [PDF](docs/project-report/project-report.pdf)
+- 需求与验收：[需求规格说明](docs/requirements/requirements.md) · [用户故事](docs/requirements/user-stories.md) · [验收标准](docs/requirements/acceptance-criteria.md) · [开放问题](docs/requirements/open-questions.md)
+- 架构与设计：[架构说明](docs/architecture/architecture.md) · [ADR-001](docs/architecture/ADR-001.md) · [架构评审记录](docs/architecture/architecture-review.md) · [接口设计](docs/architecture/api-design.md) · [数据设计](docs/architecture/data-design.md) · [模块设计](docs/architecture/module-design.md)
+- 测试与过程记录：[需求跟踪矩阵](homework/traceability-matrix.md) · [物理页码抽检签收](eval/page_sampling_checklist.md) · [需求澄清日志](homework/codex-clarification-log.md) · [FR-01 开发日志](homework/agent-development-log.md) · [Slice 2 开发日志](homework/agent-development-log-fr02-fr03-fr05.md)

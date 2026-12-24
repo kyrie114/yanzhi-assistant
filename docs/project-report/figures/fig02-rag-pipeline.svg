@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" font-family="Microsoft YaHei, SimHei, sans-serif">
+  <defs>
+    <marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 z" fill="#334155"/>
+    </marker>
+    <marker id="pg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 z" fill="#2D6A4F"/>
+    </marker>
+    <marker id="pb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 z" fill="#2B5B84"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="360" rx="12" fill="#F8FAFC"/>
+  <rect x="14" y="14" width="932" height="332" rx="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="480" y="42" text-anchor="middle" font-size="16" font-weight="700" fill="#0F172A">文档入库与可追溯问答全链路</text>
+
+  <!-- Lane 1: Ingestion -->
+  <rect x="32" y="64" width="896" height="114" rx="10" fill="#F0FDF4" stroke="#BBF7D0" stroke-width="1.2"/>
+  <text x="50" y="86" font-size="12" font-weight="700" fill="#166534">阶段一 · 异步入库流水线</text>
+
+  <rect x="52" y="100" width="150" height="60" rx="8" fill="#FFFFFF" stroke="#2D6A4F" stroke-width="1.4"/>
+  <text x="127" y="124" text-anchor="middle" font-size="12" font-weight="700" fill="#14532D">多格式原件接入</text>
+  <text x="127" y="144" text-anchor="middle" font-size="10.2" fill="#475569">PDF · Office · 网页 · 音频</text>
+
+  <rect x="234" y="100" width="150" height="60" rx="8" fill="#FFFFFF" stroke="#2D6A4F" stroke-width="1.4"/>
+  <text x="309" y="124" text-anchor="middle" font-size="12" font-weight="700" fill="#14532D">物理页与表格解析</text>
+  <text x="309" y="144" text-anchor="middle" font-size="10.2" fill="#475569">保留跳过页号 · 视觉 OCR</text>
+
+  <rect x="416" y="100" width="150" height="60" rx="8" fill="#FFFFFF" stroke="#2D6A4F" stroke-width="1.4"/>
+  <text x="491" y="124" text-anchor="middle" font-size="12" font-weight="700" fill="#14532D">父子块切分</text>
+  <text x="491" y="144" text-anchor="middle" font-size="10.2" fill="#475569">子块 500–800 · 重叠 100</text>
+
+  <rect x="598" y="100" width="150" height="60" rx="8" fill="#FFFFFF" stroke="#2D6A4F" stroke-width="1.4"/>
+  <text x="673" y="124" text-anchor="middle" font-size="12" font-weight="700" fill="#14532D">双索引与词频统计</text>
+  <text x="673" y="144" text-anchor="middle" font-size="10.2" fill="#475569">向量 + 排序防死锁 BM25</text>
+
+  <rect x="780" y="100" width="130" height="60" rx="8" fill="#FFFFFF" stroke="#6D28D9" stroke-width="1.4"/>
+  <text x="845" y="124" text-anchor="middle" font-size="12" font-weight="700" fill="#4C1D95">图谱与问法</text>
+  <text x="845" y="144" text-anchor="middle" font-size="10.2" fill="#5B21B6">证据句绑定 · 失败隔离</text>
+
+  <line x1="202" y1="130" x2="231" y2="130" stroke="#2D6A4F" stroke-width="1.6" marker-end="url(#pg)"/>
+  <line x1="384" y1="130" x2="413" y2="130" stroke="#2D6A4F" stroke-width="1.6" marker-end="url(#pg)"/>
+  <line x1="566" y1="130" x2="595" y2="130" stroke="#2D6A4F" stroke-width="1.6" marker-end="url(#pg)"/>
+  <line x1="748" y1="130" x2="777" y2="130" stroke="#2D6A4F" stroke-width="1.6" marker-end="url(#pg)"/>
+
+  <!-- Lane 2: Grounded QA -->
+  <rect x="32" y="198" width="896" height="128" rx="10" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+  <text x="50" y="220" font-size="12" font-weight="700" fill="#1E40AF">阶段二 · 在线混合检索与流式问答</text>
+
+  <rect x="52" y="238" width="138" height="66" rx="8" fill="#FFFFFF" stroke="#2B5B84" stroke-width="1.4"/>
+  <text x="121" y="264" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A5F">提问与范围校验</text>
+  <text x="121" y="284" text-anchor="middle" font-size="10.2" fill="#475569">SQL 属主隔离 · FAQ 优先</text>
+
+  <rect x="218" y="238" width="154" height="66" rx="8" fill="#FFFFFF" stroke="#2B5B84" stroke-width="1.4"/>
+  <text x="295" y="264" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A5F">双路召回与融合</text>
+  <text x="295" y="284" text-anchor="middle" font-size="10.2" fill="#475569">向量 + BM25 · RRF 排序</text>
+
+  <rect x="400" y="238" width="144" height="66" rx="8" fill="#FFFFFF" stroke="#2B5B84" stroke-width="1.4"/>
+  <text x="472" y="264" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A5F">图谱补充与重排</text>
+  <text x="472" y="284" text-anchor="middle" font-size="10.2" fill="#475569">异常自动回退 · 先推依据</text>
+
+  <rect x="572" y="238" width="152" height="66" rx="8" fill="#FFFFFF" stroke="#B45309" stroke-width="1.4"/>
+  <text x="648" y="264" text-anchor="middle" font-size="12" font-weight="700" fill="#78350F">受控流式生成</text>
+  <text x="648" y="284" text-anchor="middle" font-size="10.2" fill="#92400E">别名约束 · 可随时中断</text>
+
+  <rect x="752" y="238" width="158" height="66" rx="8" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.6"/>
+  <text x="831" y="264" text-anchor="middle" font-size="12" font-weight="700" fill="#115E59">零悬空出处校验</text>
+  <text x="831" y="284" text-anchor="middle" font-size="10.2" fill="#0F766E">回填真实标题与物理页码</text>
+
+  <line x1="190" y1="271" x2="215" y2="271" stroke="#2B5B84" stroke-width="1.6" marker-end="url(#pb)"/>
+  <line x1="372" y1="271" x2="397" y2="271" stroke="#2B5B84" stroke-width="1.6" marker-end="url(#pb)"/>
+  <line x1="544" y1="271" x2="569" y2="271" stroke="#2B5B84" stroke-width="1.6" marker-end="url(#pb)"/>
+  <line x1="724" y1="271" x2="749" y2="271" stroke="#2B5B84" stroke-width="1.6" marker-end="url(#pb)"/>
+
+  <!-- Vertical link from Index/Graph to Retrieval -->
+  <path d="M 673 160 L 673 184 L 295 184 L 295 235" fill="none" stroke="#334155" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#pa)"/>
+  <path d="M 845 160 L 845 189 L 472 189 L 472 235" fill="none" stroke="#6D28D9" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#pa)"/>
+</svg>
