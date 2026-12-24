@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -210,6 +211,7 @@ func (r Runner) storeChunks(ctx context.Context, job jobs.Job, parsed docreader.
 	}
 	ids := make([]string, len(chunks))
 	now := time.Now().UTC()
+	docTermDF := map[string]int{}
 	for i, ch := range chunks {
 		ids[i] = db.NewID()
 		terms := textutil.Terms(ch.Text)
@@ -230,18 +232,33 @@ func (r Runner) storeChunks(ctx context.Context, job jobs.Job, parsed docreader.
 		for _, term := range terms {
 			tf[term]++
 		}
-		for term, n := range tf {
+		chunkTerms := make([]string, 0, len(tf))
+		for term := range tf {
+			chunkTerms = append(chunkTerms, term)
+			docTermDF[term]++
+		}
+		slices.Sort(chunkTerms)
+		for _, term := range chunkTerms {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO chunk_postings (chunk_id, term, field, tf) VALUES ($1, $2, 'text', $3)`,
-				db.MustUUID(ids[i]), term, n); err != nil {
+				db.MustUUID(ids[i]), term, tf[term]); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO term_stats (owner_id, term, df) VALUES ($1, $2, 1)
-				ON CONFLICT (owner_id, term) DO UPDATE SET df = term_stats.df + 1`,
-				db.MustUUID(job.OwnerID), term); err != nil {
-				return err
-			}
+		}
+	}
+	// Upsert term_stats in strictly sorted order across the whole document so concurrent
+	// ingests for the same owner acquire row locks in a consistent total order (prevents 40P01 deadlocks).
+	sortedDocTerms := make([]string, 0, len(docTermDF))
+	for term := range docTermDF {
+		sortedDocTerms = append(sortedDocTerms, term)
+	}
+	slices.Sort(sortedDocTerms)
+	for _, term := range sortedDocTerms {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO term_stats (owner_id, term, df) VALUES ($1, $2, $3)
+			ON CONFLICT (owner_id, term) DO UPDATE SET df = term_stats.df + EXCLUDED.df`,
+			db.MustUUID(job.OwnerID), term, docTermDF[term]); err != nil {
+			return err
 		}
 	}
 	for i := range ids {

@@ -10,8 +10,11 @@ async function assertGeometricLayout(page: Page, routeLabel: string, keySelector
     `${routeLabel} 出现横向溢出: scrollWidth=${overflow.scrollWidth}, innerWidth=${overflow.innerWidth}`,
   ).toBeLessThanOrEqual(overflow.innerWidth + 1);
 
-  const headerText = await page.locator('.app-header').innerText();
-  expect(headerText, `${routeLabel} 顶栏不应暴露英文状态 unavailable`).not.toContain('unavailable');
+  const navEl = page.locator('.app-header, .qa-ide-sidebar').first();
+  if ((await navEl.count()) > 0 && (await navEl.isVisible())) {
+    const headerText = await navEl.innerText();
+    expect(headerText, `${routeLabel} 顶栏/侧栏不应暴露英文状态 unavailable`).not.toContain('unavailable');
+  }
 
   for (const selector of keySelectors) {
     const loc = page.locator(selector).first();
@@ -78,7 +81,7 @@ test('NFR-11: 核心界面在 1366x768 视口下布局完整、无横向溢出�
   await assertGeometricLayout(page, '/graph', ['.breadcrumb', '.page-title']);
 
   await page.goto('/qa');
-  await assertGeometricLayout(page, '/qa', ['.qa-layout', '.qa-sidebar', '.qa-main', '#qa-question', 'button[type="submit"]']);
+  await assertGeometricLayout(page, '/qa', ['.qa-ide-layout', '.qa-ide-sidebar', '.qa-main', '.qa-inspector-card', '#qa-question', 'button[type="submit"]']);
 
   await page.goto('/settings');
   await assertGeometricLayout(page, '/settings', ['.page-title', 'button[type="submit"]']);
